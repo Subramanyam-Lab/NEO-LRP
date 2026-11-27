@@ -41,21 +41,28 @@ bash generation.sh
 
 ## Step 2: Label Generation
 
-The label generator uses [VROOM](https://github.com/VROOM-Project/vroom) solver to compute routing costs for each CVRP instance from Step 1. Solutions are appended directly to the instance files.
+The label generator uses [VROOM](https://github.com/VROOM-Project/vroom), ORTools, or VRPSolverEasy to compute routing costs for each CVRP instance from Step 1.
+
+For VRPSolverEasy installation, see its [GitHub repository](https://github.com/inria-UFF/VRPSolverEasy).
 
 **Run:**
 ```bash
 cd labeling
-python label_generator.py <input_path> --mode <scaled|unscaled>
+python label_generator.py <input_path> --solver <vroom|ortools|vrpsolvereasy> --mode <scaled|unscaled> --output_dir <output_path>
 ```
 Where `<input_path>` is a single `.vrp` file or a directory containing multiple `.vrp` files from Step 1.
 
-- **scaled**: Euclidean distance scaled by 100, fixed cost of 1000 per route
-- **unscaled**: No scaling, no fixed cost (both zero)
+- **scaled**: Arc costs `ceil(100 * distance)`, fixed cost of 1000 per route.
+- **unscaled**: Labels use floating-point Euclidean distances, with no fixed cost.
+- **unscaled with `--fixed_cost 10`**: Same distances, fixed cost of 10 per route.
+
+Use separate output directories for each solver, mode, and fixed-cost setting. Without `--output_dir`, labels are appended to the input files.
+
+Label fields use the suffix `<solver>_<mode>_f<fixed_cost>`, for example `cost_vroom_unscaled_f10`.
 
 For more details on scaled and unscaled, please refer to Section 5 (Experimental Results and Discussion) in our paper.
 
-The solver timeout is set to 5 seconds per instance. To modify, change the `timeout_sec` parameter in the `solve_cvrp_vroom()` function call in `labeling/label_generator.py`.
+The default solver is VROOM. Time limits are 10 seconds for VROOM and ORTools, and 3600 seconds for VRPSolverEasy. Change them with `--time_limit`.
 
 After labeling, concatenate files into training and test sets. We use 110K instances for `train_val.txt` and 10K for `test.txt`. The pre-generated data files we provide in `training/data/` follow this split.
 
