@@ -114,7 +114,7 @@ def plot(directory, results, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path(__file__).resolve().parents[3] /
-                        "training/data/vrpsolvereasy_scaled")
+                        "training/data/original/vrpsolvereasy_scaled")
     parser.add_argument("--output", type=Path, default=Path("solver_labels.pdf"))
     parser.add_argument("--results", type=Path, required=True,
                         help="CSV containing matched heuristic-label and exact-solver-label CLRP results")
