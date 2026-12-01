@@ -11,8 +11,10 @@ This part of the repo provides a three step pipeline for training neural network
 ---
 
 **Note:** We provide pre-sampled and labeled data in `training/data/`:
-- `training/data/train_val.txt` - Training and validation instances
-- `training/data/test.txt` - Test instances
+- `training/data/original/train_val.txt` - Training and validation instances
+- `training/data/original/test.txt` - Test instances
+
+The training scripts use these original data by default. Previous VRPSolverEasy labels are retained in `training/data/original/vrpsolvereasy_scaled/`. Regenerated labeled instances are in `training/data/labels/`, using the label suffixes described below. All instances have VROOM and ORTools labels; scaled VRPSolverEasy labels are included where available.
 
 To use them directly, set up Git LFS and pull the files:
 ```bash
