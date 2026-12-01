@@ -192,3 +192,5 @@ wandb
 
 /utils/tables_and_figures/**/solver_labels.json
 /utils/tables_and_figures/solver_labels.json
+
+!training/data/original/vrpsolvereasy_scaled/index.csv
