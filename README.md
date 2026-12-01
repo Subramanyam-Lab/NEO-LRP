@@ -224,7 +224,7 @@ After running NEO-LRP on all benchmarks, see [`utils/tables_and_figures/README.m
 > You can directly apply our pre-trained models to new LRP instances **without retraining**.
 
 1. **Determine your problem type:**
-   - **Scaled**: Distances = `int(100 * euclidean)`, fixed route cost = 1000 → use `scaled` models
+   - **Scaled**: Distances = `ceil(100 * euclidean)`, fixed route cost = 1000 → use `scaled` models
    - **Unscaled**: Float distances, no fixed route cost → use `unscaled` models
 
 2. **Add your benchmark:** Place instances in `benchmark_instances/H_hypothetical/`, create config in `neo-lrp/configs/H_hypothetical.json` (copy existing), optionally add BKS to `neo-lrp/configs/BKS/`
