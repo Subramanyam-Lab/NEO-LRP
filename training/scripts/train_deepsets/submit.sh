@@ -16,7 +16,7 @@ conda activate <your_conda_env>
 # paths (modify these correctly)
 BASE_DIR="<path_to_NEO-LRP>"
 TRAINING_DIR="${BASE_DIR}/training"
-DATA_DIR="${TRAINING_DIR}/data"
+DATA_DIR="${TRAINING_DIR}/data/original"
 SCRIPT_DIR="${TRAINING_DIR}/scripts/train_deepsets"
 TRAINED_MODELS_DIR="${BASE_DIR}/trained_models"
 
