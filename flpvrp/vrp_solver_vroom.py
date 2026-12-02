@@ -123,6 +123,7 @@ class dataCvrp:
         self.coord = flp_ass[2]
         self.vehicle_capacity = ans[4]
         self.rc_cal_index = ans[9]
+        self.fixed_route_cost = ans[8]
 
         self.flp_cost = flp_ass[0]
         self.vrp_cost = 0
@@ -162,8 +163,8 @@ class dataCvrp:
             print("sequence of routes:", routes)
             logging.info(f"Sequence of routes is {routes}")
 
-        total_lrp_cost = self.flp_cost + self.vrp_cost + 1000 * self.tot_routes
-        total_vrp_cost = self.vrp_cost + 1000 * self.tot_routes
+        total_lrp_cost = self.flp_cost + self.vrp_cost
+        total_vrp_cost = self.vrp_cost
         print("Total LRP cost", total_lrp_cost)
         logging.info(f"Final VRP cost is {total_lrp_cost}")
 
@@ -198,9 +199,9 @@ class dataCvrp:
 
     def compute_euclidean_distance(self, x_i, y_i, x_j, y_j, rc_cal_index):
         if rc_cal_index == 0:
-            return int(100 * (math.hypot((x_i - x_j), (y_i - y_j))))
+            return math.ceil(100 * (math.hypot((x_i - x_j), (y_i - y_j))))
         else:
-            return int(math.hypot((x_i - x_j), (y_i - y_j)))
+            return math.hypot((x_i - x_j), (y_i - y_j))
 
     def create_data_model(self, all_cord, op_dep, cust_dem, veh_cap, customer_no, cust, rc_cal_index):
         data = {}
@@ -225,6 +226,8 @@ class dataCvrp:
             for j in range(i + 1, n):
                 xj, yj = float(locations[j][0]), float(locations[j][1])
                 d = self.compute_euclidean_distance(xi, yi, xj, yj, rc_cal_index)
+                if rc_cal_index != 0:
+                    d = round(1000 * d)
                 mat[i][j] = d
                 mat[j][i] = d
         return mat
@@ -252,7 +255,8 @@ class dataCvrp:
 
         veh_count = max(1, len(data["locations"]) - 1)
 
-        vc = vroom.VehicleCosts(fixed=1000)
+        scale_factor = 1 if data["rc_cal_index"] == 0 else 1000
+        vc = vroom.VehicleCosts(fixed=round(self.fixed_route_cost * scale_factor))
         for vid in range(1, veh_count + 1):
             veh = vroom.Vehicle(
                 id=vid,
@@ -274,15 +278,29 @@ class dataCvrp:
         ed = datetime.now()
         ex_time = (ed - st).total_seconds()
 
-        routing_total = float(getattr(sol.summary, "cost", 0.0))
-
-        try:
-            df = sol.routes
-        except Exception:
-            df = None
-
         routes = _extract_routes_robust(sol, data["assigned_cust"])
         used_vehicles = len(routes)
+        customer_indices = {int(customer): i + 1 for i, customer in enumerate(data["assigned_cust"])}
+        visited = []
+        route_costs = []
+        for route in routes:
+            route_ids = [int(customer) for customer in route["Ids"] if customer != "D0"]
+            if any(customer not in customer_indices for customer in route_ids):
+                raise ValueError("VROOM route contains an unassigned customer")
+            route_indices = [customer_indices[customer] for customer in route_ids]
+            if sum(data["demands"][i - 1] for i in route_indices) > cap:
+                raise ValueError("VROOM route exceeds vehicle capacity")
+            visited.extend(route_ids)
+            indices = [0] + route_indices + [0]
+            arc_costs = []
+            for i, j in zip(indices, indices[1:]):
+                xi, yi = map(float, data["locations"][i])
+                xj, yj = map(float, data["locations"][j])
+                arc_costs.append(self.compute_euclidean_distance(xi, yi, xj, yj, data["rc_cal_index"]))
+            route_costs.append(math.fsum(arc_costs))
+        if sorted(visited) != sorted(int(customer) for customer in data["assigned_cust"]):
+            raise ValueError("VROOM routes must visit every assigned customer exactly once")
+        routing_total = math.fsum(route_costs) + self.fixed_route_cost * used_vehicles
 
         message = f"VROOM status={getattr(sol, 'status', 'ok')} routing_total={routing_total} vehicles={used_vehicles}"
 

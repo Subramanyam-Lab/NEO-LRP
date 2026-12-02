@@ -19,11 +19,13 @@ def dist_calc(depot_coords, cust_coords, rc_cal_index):
     depot_coords = np.array(depot_coords, dtype=float)
     cust_coords = np.array(cust_coords, dtype=float)
     
-    diff = depot_coords[:, np.newaxis, :] - cust_coords[np.newaxis, :, :]
-    distances = np.hypot(diff[..., 0], diff[..., 1])
+    distances = np.array([
+        [math.hypot(dx - cx, dy - cy) for cx, cy in cust_coords]
+        for dx, dy in depot_coords
+    ])
     
     if rc_cal_index == 0:
-        distances = (100 * distances).astype(int)
+        distances = np.ceil(100 * distances).astype(int)
     # else: keep as float for Tuzun/Barreto
     
     return distances
@@ -77,13 +79,14 @@ def verify_instance(dat_path, json_path):
                 d = math.hypot(cust_coords[i, 0] - cust_coords[j, 0],
                                cust_coords[i, 1] - cust_coords[j, 1])
                 if rc_cal_index == 0:
-                    d = int(100 * d)
+                    d = math.ceil(100 * d)
                 # else: keep as float for Tuzun/Barreto
                 cust_to_cust_dist[i, j] = d
     
     # Recompute VRP cost from routes
     recomputed_vrp_cost = 0.0
     nonempty_routes = 0
+    visited = []
     
     for r in routes_info:
         route_ids = [int(i) for i in r["Ids"] if "Depot" not in str(i)]
@@ -91,6 +94,14 @@ def verify_instance(dat_path, json_path):
             continue
         nonempty_routes += 1
         depot_idx = r.get("depot_index", 0)
+        if depot_idx not in depots_open or r["Ids"][0] != f"Depot_{depot_idx}" or r["Ids"][-1] != f"Depot_{depot_idx}":
+            raise ValueError("Route must start and end at its open depot")
+        if any(customer < 0 or customer >= no_cust for customer in route_ids):
+            raise ValueError("Route contains an unknown customer")
+        capacity = veh_cap[depot_idx] if isinstance(veh_cap, (list, tuple, np.ndarray)) else veh_cap
+        if sum(cust_dem[customer] for customer in route_ids) > capacity:
+            raise ValueError("Route exceeds vehicle capacity")
+        visited.extend(route_ids)
         
         # Depot -> first customer
         cost = depot_to_customer_dist[depot_idx, route_ids[0]]
@@ -101,6 +112,9 @@ def verify_instance(dat_path, json_path):
         # Last customer -> depot
         cost += depot_to_customer_dist[depot_idx, route_ids[-1]]
         recomputed_vrp_cost += cost
+
+    if sorted(visited) != list(range(no_cust)):
+        raise ValueError("Routes must serve every customer exactly once")
     
     # Recompute FLP and fixed route cost
     recomputed_flp_cost = sum(open_dep_cost[j] for j in depots_open)

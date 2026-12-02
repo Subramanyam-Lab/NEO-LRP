@@ -58,9 +58,9 @@ def dist_calc(cord_set1,cord_set2,rc_cal_index):
         distances[from_counter] = {}
         for to_counter, to_node in enumerate(cord_set2):
                 if rc_cal_index==0:
-                    distances[from_counter][to_counter] = (int(100*(math.hypot(float(from_node[0]) - float(to_node[0]),float(from_node[1]) - float(to_node[1])))))
+                    distances[from_counter][to_counter] = (math.ceil(100*(math.hypot(float(from_node[0]) - float(to_node[0]),float(from_node[1]) - float(to_node[1])))))
                 else:
-                     distances[from_counter][to_counter] = (int(math.hypot(float(from_node[0]) - float(to_node[0]),float(from_node[1]) - float(to_node[1]))))
+                     distances[from_counter][to_counter] = (math.hypot(float(from_node[0]) - float(to_node[0]),float(from_node[1]) - float(to_node[1])))
     return distances
 
 def new_dist_calc(cord_set,rc_cal_index):

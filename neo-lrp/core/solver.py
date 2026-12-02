@@ -2,7 +2,7 @@
 Unified CVRP Solver with ORTools, VROOM, and VRPSolverEasy
 
 Distance and cost handling derived from data file:
-- rc_cal_index = 0 so int(100 * distance), use VROOM cost directly
+- rc_cal_index = 0 so ceil(100 * distance), recompute cost from routes
 - rc_cal_index = 1 so float(distance), recompute cost from routes
 - fixed_route_cost from data file ans[8]
 """
@@ -160,16 +160,36 @@ def compute_distance(x_i, y_i, x_j, y_j, use_integer):
     Compute Euclidean distance with proper handling.
     
     Args:
-        use_integer: If True (rc_cal_index=0), return int(100 * d)
+        use_integer: If True (rc_cal_index=0), return ceil(100 * d)
                      If False (rc_cal_index=1), return raw float d
     
-        - P_prodhon/S_schneider: int(100 * math.hypot(...))
+        - P_prodhon/S_schneider: ceil(100 * math.hypot(...))
         - T_tuzun/B_barreto: math.hypot(...) as float
     """
     d = math.hypot(x_i - x_j, y_i - y_j)
     if use_integer:
-        return int(100 * d)  # Truncate after multiplication (matches VROOM behavior)
+        return math.ceil(100 * d)
     return d
+
+
+def _route_cost(cvrp_data, routes):
+    routes = [route for route in routes if route]
+    if sorted(node for route in routes for node in route) != list(range(1, cvrp_data.nb_customers + 1)):
+        raise ValueError("Routes must serve every assigned customer exactly once")
+    capacity = cvrp_data.vehicle_capacity
+    if isinstance(capacity, (list, tuple, np.ndarray)):
+        capacity = capacity[0]
+    if any(sum(cvrp_data.cust_demands[node - 1] for node in route) > capacity for route in routes):
+        raise ValueError("Route exceeds vehicle capacity")
+    points = [cvrp_data.depot_coordinates] + cvrp_data.cust_coordinates
+    travel_costs = [
+        math.fsum(
+            compute_distance(*points[a], *points[b], cvrp_data.use_integer_distances)
+            for a, b in zip([0] + route, route + [0])
+        )
+        for route in routes
+    ]
+    return math.fsum(travel_costs) + cvrp_data.fixed_route_cost * len(routes)
 
 
 def compute_distance_matrix_ortools(all_coords, fixed_cost, use_integer):
@@ -177,14 +197,13 @@ def compute_distance_matrix_ortools(all_coords, fixed_cost, use_integer):
     Build distance matrix for OR-Tools with depot penalty.
     
     OR-Tools requires INTEGER distances.
-    - rc_cal_index=0: int(100 * d) - already integer
+    - rc_cal_index=0: ceil(100 * d) - already integer
     - rc_cal_index=1: scale by 1000 to preserve precision
     """
     num_nodes = len(all_coords)
     dist_matrix = []
     
     # Determine scale factor
-    # use_integer=True (rc_cal_index=0): distances are int(100*d), scale=1
     # use_integer=False (rc_cal_index=1): distances are float, scale=1000
     scale_factor = 1 if use_integer else 1000
     
@@ -200,13 +219,12 @@ def compute_distance_matrix_ortools(all_coords, fixed_cost, use_integer):
                 )
                 
                 if use_integer:
-                    # P_prodhon/S_schneider: int(100 * d)
-                    d = int(100 * d)
+                    d = math.ceil(100 * d)
                     if i == 0 or j == 0:
                         d = d + int(fixed_cost / 2)
                 else:
                     # T_tuzun/B_barreto: scale float by 1000
-                    d = int(d * scale_factor)
+                    d = round(d * scale_factor)
                     if i == 0 or j == 0:
                         d = d + int(fixed_cost * scale_factor / 2)
                 
@@ -217,42 +235,45 @@ def compute_distance_matrix_ortools(all_coords, fixed_cost, use_integer):
 
 
 def extract_solution_details_ortools(data, manager, routing, solution):
-    total_distance = 0
     routes_info = []
-    scale_factor = data.get("scale_factor", 1)
+    cvrp_data = data["cvrp_data"]
+    points = [cvrp_data.depot_coordinates] + cvrp_data.cust_coordinates
+    original_ids = cvrp_data.original_ids or list(range(cvrp_data.nb_customers))
+    depot_label = cvrp_data.depot_label or "Depot_0"
     
     for vehicle_id in range(data["num_vehicles"]):
         index = routing.Start(vehicle_id)
-        route_distance = 0
         route = []
         
         while not routing.IsEnd(index):
             node_index = manager.IndexToNode(index)
             route.append(node_index)
-            previous_index = index
             index = solution.Value(routing.NextVar(index))
-            route_distance += routing.GetArcCostForVehicle(previous_index, index, vehicle_id)
         
-        if route_distance > 0:
+        if len(route) > 1:
+            route_distance = math.fsum(
+                compute_distance(*points[a], *points[b], cvrp_data.use_integer_distances)
+                for a, b in zip(route, route[1:] + [0])
+            ) + cvrp_data.fixed_route_cost
             routes_info.append({
                 "vehicle_id": vehicle_id,
                 "route": route,
-                "route_distance": route_distance / scale_factor,
+                "Ids": [depot_label] + [str(original_ids[node - 1]) for node in route[1:]] + [depot_label],
+                "route_distance": route_distance,
                 "route_load": sum(data["demands"][node] for node in route)
             })
-            total_distance += route_distance
     
     num_non_zero_routes = len(routes_info)
-    objective = solution.ObjectiveValue() / scale_factor
-    return objective, total_distance / scale_factor, num_non_zero_routes, routes_info
+    objective = _route_cost(cvrp_data, [r["route"][1:] for r in routes_info])
+    return objective, objective, num_non_zero_routes, routes_info
 
 def solve_cvrp_ortools(cvrp_data, ortools_timeout=5):
     """
     Solve CVRP with OR-Tools.
     
     Distances scaled to integers:
-    - rc_cal_index=0: int(100 * d)
-    - rc_cal_index=1: int(1000 * d), results scaled back
+    - rc_cal_index=0: ceil(100 * d)
+    - rc_cal_index=1: round(1000 * d), cost recomputed from routes
     """
     all_coords = [cvrp_data.depot_coordinates] + cvrp_data.cust_coordinates
     
@@ -278,6 +299,7 @@ def solve_cvrp_ortools(cvrp_data, ortools_timeout=5):
         "num_vehicles": cvrp_data.nb_customers,
         "depot": 0,
         "scale_factor": scale_factor,
+        "cvrp_data": cvrp_data,
     }
 
     manager = pywrapcp.RoutingIndexManager(
@@ -317,11 +339,11 @@ def solve_cvrp_vroom(cvrp_data, vroom_timeout=5):
     
     Behavior based on rc_cal_index:
         rc_cal_index=0 (P_prodhon, S_schneider):
-            - Distance matrix: int(100 * hypot(...))
-            - Return: sol.summary.cost directly
+            - Distance matrix: ceil(100 * hypot(...))
+            - Return: recomputed cost + fixed_cost * used_vehicles
         
         rc_cal_index=1 (T_tuzun, B_barreto):
-            - Distance matrix: hypot(...) as float
+            - Distance matrix: round(1000 * hypot(...))
             - Return: recomputed true_cost + fixed_cost * used_vehicles
     """
     depot_coord = cvrp_data.depot_coordinates
@@ -342,7 +364,7 @@ def solve_cvrp_vroom(cvrp_data, vroom_timeout=5):
     if use_integer:
         dist_matrix = [
             [
-                0 if i == j else int(100 * math.hypot(
+                0 if i == j else math.ceil(100 * math.hypot(
                     points[i][0] - points[j][0],
                     points[i][1] - points[j][1]
                 ))
@@ -353,10 +375,10 @@ def solve_cvrp_vroom(cvrp_data, vroom_timeout=5):
     else:
         dist_matrix = [
             [
-                0.0 if i == j else math.hypot(
+                0 if i == j else round(1000 * math.hypot(
                     points[i][0] - points[j][0],
                     points[i][1] - points[j][1]
-                )
+                ))
                 for j in range(n + 1)
             ]
             for i in range(n + 1)
@@ -366,7 +388,7 @@ def solve_cvrp_vroom(cvrp_data, vroom_timeout=5):
     problem.set_durations_matrix(profile="car", matrix_input=dist_matrix)
 
     for i in range(n):
-        vc = vroom.VehicleCosts(fixed=fixed_cost)
+        vc = vroom.VehicleCosts(fixed=fixed_cost if use_integer else round(1000 * fixed_cost))
         veh = vroom.Vehicle(
             id=i + 1,
             start=0,
@@ -424,23 +446,12 @@ def solve_cvrp_vroom(cvrp_data, vroom_timeout=5):
         if any("Depot" not in str(s) for s in r["Ids"])
     )
 
-    if use_integer:
-        return sol.summary.cost, used_vehicles, routes_info
-    else:
-        id_to_coord = {cid: coord for cid, coord in zip(assigned_ids, cust_coords)}
-        
-        true_cost = 0.0
-        for r in routes_info:
-            # Extract customer IDs (exclude depot labels)
-            route_ids = [int(i) for i in r["Ids"] if "Depot" not in str(i)]
-            if not route_ids:
-                continue
-            
-            seq = [depot_coord] + [id_to_coord[c] for c in route_ids] + [depot_coord]
-            for a, b in zip(seq[:-1], seq[1:]):
-                true_cost += math.hypot(a[0] - b[0], a[1] - b[1])
-        
-        return true_cost + fixed_cost * used_vehicles, used_vehicles, routes_info
+    id_to_local = {str(cid): i + 1 for i, cid in enumerate(assigned_ids)}
+    routes = [
+        [id_to_local[str(node)] for node in r["Ids"][1:-1]]
+        for r in routes_info if r["Ids"]
+    ]
+    return _route_cost(cvrp_data, routes), used_vehicles, routes_info
 
 
 def solve_cvrp_vrpeasy(cvrp_data, vrpeasy_timeout=5):
@@ -448,7 +459,7 @@ def solve_cvrp_vrpeasy(cvrp_data, vrpeasy_timeout=5):
     Solve CVRP with VRPSolverEasy.
 
     VRPSolverEasy supports float distances (unlike OR-Tools).
-    - rc_cal_index=0: int(100 * d)
+    - rc_cal_index=0: ceil(100 * d)
     - rc_cal_index=1: raw float (no scaling needed)
     """
     if vrpeasy_solver is None:
@@ -485,7 +496,7 @@ def solve_cvrp_vrpeasy(cvrp_data, vrpeasy_timeout=5):
             all_coords[i][0] - all_coords[0][0],
             all_coords[i][1] - all_coords[0][1]
         )
-        dist = int(100 * d) if use_integer else round(d, 3)
+        dist = math.ceil(100 * d) if use_integer else d
         model.add_link(start_point_id=0, end_point_id=i, distance=dist)
 
     for i in range(1, len(all_coords)):
@@ -494,18 +505,23 @@ def solve_cvrp_vrpeasy(cvrp_data, vrpeasy_timeout=5):
                 all_coords[i][0] - all_coords[j][0],
                 all_coords[i][1] - all_coords[j][1]
             )
-            dist = int(100 * d) if use_integer else round(d, 3)
+            dist = math.ceil(100 * d) if use_integer else d
             model.add_link(start_point_id=i, end_point_id=j, distance=dist)
 
     model.set_parameters(time_limit=vrpeasy_timeout, solver_name="CLP")
     model.solve()
 
-    if not model.solution.is_defined:
+    if not model.solution.is_defined():
         print(f"[warn] vrpsolvereasy found no solution: {model.message}")
         return 0, 0, []
 
-    cost = model.solution.value  # No scaling back needed
-    num_routes = len(model.solution.routes)
+    routes = []
+    for route in model.solution.routes:
+        if len(route.point_ids) < 3 or route.point_ids[0] != 0 or route.point_ids[-1] != 0:
+            raise ValueError("Route must start and end at the depot and serve a customer")
+        routes.append(list(route.point_ids[1:-1]))
+    cost = _route_cost(cvrp_data, routes)
+    num_routes = len(routes)
 
     depot_label = cvrp_data.depot_label or "Depot_0"
     original_ids = cvrp_data.original_ids or list(range(cvrp_data.nb_customers))
@@ -562,7 +578,8 @@ def solve_instance(cvrp_data, solver_type="vroom", config=None):
         start = time.time()
         cost, num_routes, routes_info = solve_cvrp_vrpeasy(cvrp_data, vrpeasy_timeout)
         solve_time = time.time() - start
-        return cost, num_routes, "Solved with VRPSolverEasy", routes_info, solve_time
+        message = "Solved with VRPSolverEasy" if num_routes else "No solution (VRPSolverEasy)"
+        return cost, num_routes, message, routes_info, solve_time
 
     else:
         raise ValueError(f"Unknown solver: {solver_type}")
