@@ -3,6 +3,8 @@ Graph Transformer Training Script
 """
 import argparse
 import os
+import random
+import numpy as np
 import torch
 import schedulefree
 from torch_geometric.loader import DataLoader
@@ -24,7 +26,8 @@ num_instances = os.getenv('num_instances')
 if num_instances is not None:
     num_instances = int(num_instances)
 
-tag = f"vroom_{mode}"
+tag = os.getenv('solver_tag') or f"vroom_{mode}"
+seed = int(os.getenv('seed', '42'))
 
 print(f"~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~")
 print(f"Graph Transformer Training Configuration")
@@ -38,6 +41,7 @@ print(f"Norm JSON: {norm_json_path}")
 print(f"H5 Cache: {h5_cache_dir}")
 print(f"Models dir: {trained_models_dir}")
 print(f"Num instances: {num_instances}")
+print(f"Seed: {seed}")
 print(f"~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~")
 
 
@@ -62,6 +66,7 @@ def get_or_create_h5():
             file_path_train_val=file_path_train_val,
             file_path_test=file_path_test,
             solver_tag=tag,
+            seed=seed,
             normalization_mode=normalization_mode,
             norm_json_path=norm_json_path
         )
@@ -81,6 +86,11 @@ def mape(pred, target):
 
 def train():
     epochs = 50
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
     # get or create h5 file
     data_h5_path = get_or_create_h5()
@@ -90,8 +100,10 @@ def train():
 
     train_data, val_data, _ = prepare_pretrain_data(
         data_h5_path,
-        split_ratios=[0.9, 0.1, 0.0],
-        num_entries=num_instances
+        split_ratios=[10 / 11, 1 / 11, 0.0],
+        num_entries=num_instances,
+        train_val_only=True,
+        seed=seed
     )
     print(f"Training samples: {len(train_data)}, Validation samples: {len(val_data)}")
 

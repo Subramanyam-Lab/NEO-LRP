@@ -365,6 +365,7 @@ def preprocess_data(file_path_train_val, file_path_test, solver_tag,
         all_data = training_data + test_data
         h5_filename = f"exported_{solver_tag}_{normalization_mode}.h5"
         with h5py.File(h5_filename, 'w') as hf:
+            hf.attrs['train_val_count'] = len(training_data)
             for i, data in enumerate(all_data):
                 group_name = f"instance_{i}"
                 grp = hf.create_group(group_name)

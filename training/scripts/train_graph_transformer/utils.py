@@ -29,10 +29,19 @@ class CustomGraphDataset(Dataset):
     def __getitem__(self, idx):
         return self.data_list[idx]
 
-def prepare_pretrain_data(file_path, split_ratios, num_entries=None, device=None, k=None):
+def prepare_pretrain_data(file_path, split_ratios, num_entries=None, device=None, k=None,
+                          train_val_only=False, seed=None):
     with h5py.File(file_path, 'r') as f:
         data_list = []
         keys = list(f.keys())
+        if train_val_only:
+            if 'train_val_count' not in f.attrs:
+                raise ValueError("H5 cache has no train/test boundary; regenerate it before training.")
+            train_val_count = int(f.attrs['train_val_count'])
+            if not 0 < train_val_count <= len(keys):
+                raise ValueError("H5 cache has an invalid train/test boundary.")
+            keys = sorted((key for key in keys if int(key.rsplit('_', 1)[1]) < train_val_count),
+                          key=lambda key: int(key.rsplit('_', 1)[1]))
 
         if num_entries is not None:
             keys = keys[:num_entries]
@@ -72,7 +81,8 @@ def prepare_pretrain_data(file_path, split_ratios, num_entries=None, device=None
             data_list.append(data)
 
     total_size = len(data_list)
-    indices = torch.randperm(total_size)
+    generator = None if seed is None else torch.Generator().manual_seed(seed)
+    indices = torch.randperm(total_size, generator=generator)
     train_idx = indices[:int(total_size * split_ratios[0])]
     val_idx = indices[int(total_size * split_ratios[0]):int(total_size * (split_ratios[0] + split_ratios[1]))]
     test_idx = indices[int(total_size * (split_ratios[0] + split_ratios[1])):]

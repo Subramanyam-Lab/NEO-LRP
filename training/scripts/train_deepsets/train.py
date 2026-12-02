@@ -29,7 +29,7 @@ mode = os.getenv('mode')  # 'scaled' or 'unscaled'
 file_path_train_val = os.getenv('file_path_train_val')
 file_path_test = os.getenv('file_path_test')
 norm_json_path = os.getenv('norm_json_path')
-tag = f"vroom_{mode}"  # "vroom_scaled" or "vroom_unscaled"
+tag = os.getenv('solver_tag') or f"vroom_{mode}"
 
 print(f"~~~~~Training Configuration~~~~")
 print(f"Mode: {mode}")

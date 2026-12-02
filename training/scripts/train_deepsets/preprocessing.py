@@ -323,14 +323,13 @@ def preprocess_data(file_path_train_val, file_path_test, solver_tag,
     computed_stats = normalize_costs(training_data, normalization_mode, existing_stats=norm_stats)
 
     if computed_stats is not None and norm_stats is None:
-            all_stats[key_min] = computed_stats["min"]
-            all_stats[key_max] = computed_stats["max"]
-            if norm_json_path is None:
-                with open(norm_filename, "w") as f:
-                    json.dump(all_stats, f, indent=2)
-                print(f"Saved normalization constants: {computed_stats} -> {norm_filename}")
-            else:
-                print(f"Computed normalization constants: {computed_stats} (not saving using provided JSON)")
+        all_stats[key_min] = computed_stats["min"]
+        all_stats[key_max] = computed_stats["max"]
+        norm_directory = os.path.dirname(os.path.abspath(norm_filename))
+        os.makedirs(norm_directory, exist_ok=True)
+        with open(norm_filename, "w") as f:
+            json.dump(all_stats, f, indent=2)
+        print(f"Saved normalization constants: {computed_stats} -> {norm_filename}")
 
     if HB5_EXPORT:
         test_data = []
@@ -397,7 +396,7 @@ def preprocess_data(file_path_train_val, file_path_test, solver_tag,
         X = training_data_np[:, :-1]
         Y = training_data_np[:, -1:]
 
-        X_train, X_val, y_train, y_val = train_test_split(X, Y, test_size=0.1, random_state=42)
+        X_train, X_val, y_train, y_val = train_test_split(X, Y, test_size=1 / 11, random_state=42)
 
         X_train = np.array([np.column_stack(instance) for instance in X_train])
         X_val = np.array([np.column_stack(instance) for instance in X_val])
