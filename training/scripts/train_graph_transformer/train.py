@@ -26,7 +26,7 @@ num_instances = os.getenv('num_instances')
 if num_instances is not None:
     num_instances = int(num_instances)
 
-tag = os.getenv('solver_tag') or f"vroom_{mode}"
+tag = os.getenv('solver_tag') or f"vroom_{mode}_f{1000 if mode == 'scaled' else 0}"
 seed = int(os.getenv('seed', '42'))
 
 print(f"~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~")
