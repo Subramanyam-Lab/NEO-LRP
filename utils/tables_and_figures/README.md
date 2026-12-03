@@ -53,7 +53,7 @@ Result files and generated figures and tables are kept locally and are not track
 The saved model trained with VRPSolverEasy labels is in `trained_models/deepsets/scaled/solver_labels/vrpsolvereasy`. From the repository root, run:
 
 ```bash
-python neo-lrp/run.py --dataset P_prodhon --normalization cost_over_fi --N 105315 --solver vroom --num_runs 1 --model_dir trained_models/deepsets/scaled/solver_labels/vrpsolvereasy --output_dir output/solver_labels
+python neo-lrp/run.py --dataset P_prodhon --normalization cost_over_fi --N 110000 --solver vroom --num_runs 1 --model_dir trained_models/deepsets/scaled/solver_labels/vrpsolvereasy --output_dir output/solver_labels
 ```
 
-This selects the model trained with VRPSolverEasy labels and keeps VROOM for final routing. The saved model uses 94,802 training instances and 10,513 validation instances with VRPSolverEasy labels. Its configuration is stored alongside the model.
+This selects the model trained with VRPSolverEasy labels and keeps VROOM for final routing.
