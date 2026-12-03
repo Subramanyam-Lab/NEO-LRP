@@ -26,7 +26,7 @@ num_instances = os.getenv('num_instances')
 if num_instances is not None:
     num_instances = int(num_instances)
 
-tag = f"vroom_{mode}"
+tag = f"vroom_{mode}_f{1000 if mode == 'scaled' else 0}"
 
 WANDB_DISABLED = os.environ.get("WANDB_DISABLED", "false").lower() in ("1", "true", "yes")
 
