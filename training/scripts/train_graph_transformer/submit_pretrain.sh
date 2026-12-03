@@ -16,7 +16,7 @@ conda activate <your_conda_env>
 # paths (modify these)
 BASE_DIR="<path_to_NEO-LRP>"
 TRAINING_DIR="${BASE_DIR}/training"
-DATA_DIR="${TRAINING_DIR}/data/original"
+DATA_DIR="${TRAINING_DIR}/data/labels"
 SCRIPT_DIR="${TRAINING_DIR}/scripts/train_graph_transformer"
 H5_CACHE_DIR="${TRAINING_DIR}/data/h5_cache"
 OUTPUT_DIR="${TRAINING_DIR}/results/graph_transformer"
