@@ -1,7 +1,6 @@
 """Compare saved VROOM and VRPSolverEasy labels and solve times."""
 
 import argparse
-from collections import Counter
 import csv
 import json
 from pathlib import Path
@@ -13,23 +12,20 @@ import numpy as np
 def read_labels(directory):
     """Read both solver labels for each complete instance in the two data files."""
     rows = []
-    statuses, sources = Counter(), Counter()
     for name in ("train_val.txt", "test.txt"):
         metadata = {}
         with (directory / name).open() as stream:
             for line in stream:
                 if line.strip() == "#EOF":
-                    if metadata["label_source_vrpsolvereasy_scaled"] != "vrpsolvereasy":
+                    if "cost_vrpsolvereasy_scaled_f1000" not in metadata:
                         metadata = {}
                         continue
                     values = [float(metadata[key].rstrip("s")) for key in (
-                        "cost_vroom_scaled", "cost_vrpsolvereasy_scaled",
-                        "solve_time_vroom_scaled", "solve_time_vrpsolvereasy_scaled")]
+                        "cost_vroom_scaled_f1000", "cost_vrpsolvereasy_scaled_f1000",
+                        "solve_time_vroom_scaled_f1000", "solve_time_vrpsolvereasy_scaled_f1000")]
                     if not np.isfinite(values).all() or min(values[:2]) <= 0 or min(values[2:]) < 0:
                         raise ValueError("Invalid saved objective or time")
                     rows.append(values)
-                    statuses[metadata["status_vrpsolvereasy_scaled"]] += 1
-                    sources[metadata["label_source_vrpsolvereasy_scaled"]] += 1
                     metadata = {}
                 elif line.startswith("#") and " " in line:
                     key, value = line[1:].strip().split(" ", 1)
@@ -38,7 +34,7 @@ def read_labels(directory):
             raise ValueError(f"Incomplete final record in {name}")
     if not rows:
         raise ValueError("No paired labels found")
-    return np.asarray(rows), statuses, sources
+    return np.asarray(rows)
 
 
 def read_results(path):
@@ -49,9 +45,9 @@ def read_results(path):
         raise ValueError("Expected one result for each of the 30 Prodhon instances")
     gaps = np.array([[float(row["baseline_gap_bks_pct"]), float(row["gap_bks_pct"])]
                      for row in rows])
-    expected = np.array([100 * abs(float(row["objective"]) - float(row["bks"])) /
+    expected = np.array([100 * (float(row["objective"]) - float(row["bks"])) /
                          float(row["bks"]) for row in rows])
-    if not np.isfinite(gaps).all() or (gaps < 0).any():
+    if not np.isfinite(gaps).all():
         raise ValueError("Invalid BKS gaps")
     np.testing.assert_allclose(gaps[:, 1], expected, rtol=1e-10, atol=1e-10)
     return gaps
@@ -59,7 +55,7 @@ def read_results(path):
 
 def plot(directory, results, output):
     """Draw solver times, CLRP gaps, and the label-gap histogram."""
-    values, statuses, sources = read_labels(directory)
+    values = read_labels(directory)
     gaps = 100 * np.abs(values[:, 0] - values[:, 1]) / values[:, 1]
     clrp_gaps = read_results(results)
     style = {"text.usetex": True, "font.family": "serif",
@@ -93,7 +89,7 @@ def plot(directory, results, output):
         fig.savefig(output)
         fig.savefig(output.with_suffix(".png"), dpi=180)
         plt.close(fig)
-    summary = {"instances": len(values), "statuses": dict(statuses), "sources": dict(sources),
+    summary = {"instances": len(values),
                "clrp_instances": len(clrp_gaps),
                "clrp_gap_mean_pct": dict(zip(("heuristic", "exact"), clrp_gaps.mean(axis=0))),
                "clrp_gap_median_pct": dict(zip(("heuristic", "exact"), np.median(clrp_gaps, axis=0))),
@@ -114,7 +110,7 @@ def plot(directory, results, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path(__file__).resolve().parents[3] /
-                        "training/data/original/vrpsolvereasy_scaled")
+                        "training/data/labels")
     parser.add_argument("--output", type=Path, default=Path("solver_labels.pdf"))
     parser.add_argument("--results", type=Path, required=True,
                         help="CSV containing matched heuristic-label and exact-solver-label CLRP results")
