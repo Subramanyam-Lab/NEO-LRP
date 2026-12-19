@@ -19,7 +19,7 @@ To use them directly, set up Git LFS and pull the files:
 git lfs install
 git lfs pull
 ```
-Then skip to **Step 3** for model training, but you would like to sample and generate the label yourself please procced Step 1 -> 2 -> 3
+Skip to **Step 3** if you use the labeled training data in `training/data/labels/`. Otherwise start with **Step 1**. Run each step from `training/`.
 
 ---
 
@@ -56,7 +56,7 @@ Where `<input_path>` is a single `.vrp` file or a directory containing multiple 
 - **unscaled**: Labels use floating-point Euclidean distances, with no fixed cost.
 - **unscaled with `--fixed_cost 10`**: Same distances, fixed cost of 10 per route.
 
-Use separate output directories for each solver, mode, and fixed-cost setting. Without `--output_dir`, labels are appended to the input files.
+Use the same `--output_dir` for successive runs to keep all labels for each instance in one file. Without `--output_dir`, labels are appended to the input files.
 
 Label fields use the suffix `<solver>_<mode>_f<fixed_cost>`, for example `cost_vroom_unscaled_f10`.
 
@@ -64,7 +64,9 @@ For more details on scaled and unscaled, please refer to Section 5 (Experimental
 
 The default solver is VROOM. Time limits are 10 seconds for VROOM and ORTools, and 3600 seconds for VRPSolverEasy. Change them with `--time_limit`.
 
-After labeling, concatenate files into training and test sets. We use 110K instances for `train_val.txt` and 10K for `test.txt`. The pre-generated data files we provide in `training/data/` follow this split.
+After labeling, concatenate files into training and test sets. We use 110K instances for `train_val.txt` and 10K for `test.txt`. The pre-generated data files we provide in `training/data/labels/` follow this split.
+
+For training, please also install `h5py` for both models. DeepSets requires `deephyper`. Graph Transformer requires `schedulefree` and `tqdm` (`wandb` for HPO).
 
 ---
 
