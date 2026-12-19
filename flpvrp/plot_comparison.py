@@ -20,8 +20,9 @@ plt.rcParams.update({
     "font.serif": ["Computer Modern Roman"],
 })
 
-DIR_FLP = Path("NEO-LRP/flpvrp/results/solutions_flpvrp")
-DIR_NEO = Path("NEO-LRP/neo-lrp/output/P_prodhon/deepsets_vroom_cost_over_fi_110000_plots")
+ROOT = Path(__file__).resolve().parents[1]
+DIR_FLP = ROOT / "flpvrp/results/solutions_flpvrp/P_prodhon"
+DIR_NEO = ROOT / "neo-lrp/output/P_prodhon/deepsets_vroom_cost_over_fi_110000_plots"
 RUN_INDEX = 1
 INSTANCES = [
     "coord20-5-1",

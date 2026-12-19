@@ -10,6 +10,7 @@ from datetime import datetime
 
 import vroom
 import pandas as pd
+from core import DataCvrp, solve_instance
 
 def _to_int_or_none(val):
     if val is None or (hasattr(pd, "isna") and pd.isna(val)):
@@ -119,7 +120,7 @@ class dataCvrp:
 
     def __init__(self, ans, flp_ass):
         self.nb_customers = ans[0]
-        self.nb_open_depot = list(flp_ass[1].keys())
+        self.nb_open_depot = [j for j, customers in flp_ass[1].items() if customers]
         self.coord = flp_ass[2]
         self.vehicle_capacity = ans[4]
         self.rc_cal_index = ans[9]
@@ -142,14 +143,19 @@ class dataCvrp:
         for j in self.nb_open_depot:
             ass_cord = self.coord[j]
             cust_demands = self.flp_ass[4][j]
-            cust = self.flp_ass[1][j]                 
-
-            vrp_data = self.create_data_model(
-                ass_cord, self.nb_open_depot, cust_demands,
-                self.vehicle_capacity, self.nb_customers, cust, self.rc_cal_index
+            cust = self.flp_ass[1][j]
+            vrp_data = DataCvrp(
+                vehicle_capacity=self.vehicle_capacity, nb_customers=len(cust),
+                cust_demands=cust_demands, cust_coordinates=ass_cord[1:],
+                depot_coordinates=ass_cord[0], original_ids=cust, depot_label=f"Depot_{j}",
+                rc_cal_index=self.rc_cal_index, fixed_route_cost=self.fixed_route_cost
             )
-
-            cost, m, message, routes, exec_time = self.solve_files_in_directory(vrp_data, cust)
+            cost, m, message, routes, exec_time = solve_instance(
+                vrp_data, solver_type="vroom", config={"vroom_timeout": 5}
+            )
+            routes = [route for route in routes if route["Ids"]]
+            if not m or len(routes) != m:
+                raise ValueError(f"Invalid route count for depot {j}")
 
             self.actual_routes.append(routes)
             self.variable_cost.append(cost)
@@ -157,12 +163,12 @@ class dataCvrp:
             self.solve_time.append(exec_time)
             self.message.append(message)
 
-            self.vrp_cost += cost
             print(cost, m)
             self.tot_routes += m
             print("sequence of routes:", routes)
             logging.info(f"Sequence of routes is {routes}")
 
+        self.vrp_cost = math.fsum(self.variable_cost)
         total_lrp_cost = self.flp_cost + self.vrp_cost
         total_vrp_cost = self.vrp_cost
         print("Total LRP cost", total_lrp_cost)

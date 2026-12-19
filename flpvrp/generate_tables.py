@@ -4,40 +4,40 @@ Analyzes opened depots, facility costs, routing costs, and customer allocations
 across benchmark instances.
 """
 
-import json, os, re, math
+import argparse
+import json
+import math
 from pathlib import Path
 import pandas as pd
 import numpy as np
-import matplotlib.pyplot as plt
 
-DIR_FLP = Path("NEO-LRP/flpvrp/results/solutions_flpvrp")
-DIR_VROOM = DIR_FLP
+ROOT = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--dataset", default="P_prodhon", choices=["P_prodhon", "T_tuzun", "B_barreto", "S_schneider"])
+dataset = parser.parse_args().dataset
+DIR_FLP = ROOT / "flpvrp" / "results" / "solutions_flpvrp" / dataset
+DIR_NEO = ROOT / "neo-lrp" / "output" / dataset / "deepsets_vroom_cost_over_fi_110000"
+instances = json.loads((ROOT / "neo-lrp" / "configs" / "BKS" / f"{dataset}.json").read_text())
+n_runs = 5 if any(DIR_NEO.glob("*/run_[2-5].json")) else 1
 
-DIR_NEO = Path("NEO-LRP/neo-lrp/output/P_prodhon/deepsets_vroom_cost_over_fi_110000")
-DIR_NEO_ACTUAL = DIR_NEO
-
-RUN_INDEX = 1
-INSTANCE_FILTER = r"^coord(20|50|100|200)-"
-
-OUT_CSV = "surrogate_analysis.csv"
-OUT_LATEX_INSTANCES_TXT = "table_value_loc_alloc_instances.tex"
-
-
-def safe_read_json(path: Path):
-    try:
-        with path.open("r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return None
+suffix = "" if dataset == "P_prodhon" else f"_{dataset[0]}"
+OUT_CSV = f"surrogate_analysis{suffix}.csv"
+OUT_LATEX_INSTANCES_TXT = f"table_value_loc_alloc_instances{suffix}.tex"
 
 
-def find_file(base: Path, instance_stem: str, method_dir: str, run_index: int):
-    p = base / instance_stem / method_dir / f"run_{run_index}.json"
-    return p if p.exists() else None
-
-
-def list_instances(base: Path):
-    return [child.name for child in base.iterdir() if child.is_dir()] if base.exists() else []
+def summary(rows, column):
+    d = np.array([r["flp_objective"] - r[column] for r in rows])
+    reductions = 100 * d / np.array([r["flp_objective"] for r in rows])
+    wins, losses = int((d > 1e-8).sum()), int((d < -1e-8).sum())
+    n = wins + losses
+    p = min(1.0, 2 * sum(math.comb(n, k) for k in range(min(wins, losses) + 1)) / 2**n)
+    rng = np.random.default_rng(42)
+    means = np.concatenate([rng.choice(reductions, (10000, len(d))).mean(axis=1) for _ in range(10)])
+    return dict(instances=len(rows), neo_wins=wins, ties=len(rows) - n, flp_wins=losses,
+                mean_relative_reduction_pct=float(reductions.mean()),
+                median_relative_reduction_pct=float(np.median(reductions)),
+                mean_reduction_ci95_pct=np.percentile(means, [2.5, 97.5]).tolist(),
+                bootstrap_seed=42, bootstrap_samples=len(means), sign_test_p_value=p)
 
 
 def binvec_from_opened_indices(opened_indices, n_candidates):
@@ -49,7 +49,7 @@ def binvec_from_opened_indices(opened_indices, n_candidates):
 
 
 def sum_fixed_cost(vec, facility_cost):
-    return sum(facility_cost[j] for j, v in enumerate(vec) if v == 1)
+    return math.fsum(facility_cost[j] for j, v in enumerate(vec) if v == 1)
 
 
 def norm_diff_count(vec_a, vec_b, norm="opened"):
@@ -75,42 +75,17 @@ def get_assignment_vector(payload):
     return list(assign) if isinstance(assign, (list, tuple)) else None
 
 
-def extract_size_from_stem(stem: str):
-    m = re.match(r"^coord(\d+)-", stem)
-    return int(m.group(1)) if m else None
-
 rows = []
-
-all_stems = sorted(
-    set(list_instances(DIR_FLP))
-    | set(list_instances(DIR_NEO))
-    | set(list_instances(DIR_NEO_ACTUAL))
-)
-
-if INSTANCE_FILTER:
-    rx = re.compile(INSTANCE_FILTER)
-    all_stems = [s for s in all_stems if rx.search(s)]
-
-for stem in all_stems:
-
-    flp_json_path = find_file(DIR_FLP, stem, "FLPVRP", RUN_INDEX)
-    vroom_json_path = find_file(DIR_VROOM, stem, "VROOM", RUN_INDEX)
-
-    neo_json_path = DIR_NEO / stem / f"run_{RUN_INDEX}.json"
-    if not neo_json_path.exists():
-        neo_json_path = None
-
-    neo_actual_path = DIR_NEO_ACTUAL / stem / f"run_{RUN_INDEX}.json"
-    if not neo_actual_path.exists():
-        neo_actual_path = None
-
-    flp = safe_read_json(flp_json_path) if flp_json_path else None
-    vroom = safe_read_json(vroom_json_path) if vroom_json_path else None
-    neo = safe_read_json(neo_json_path) if neo_json_path else None
-    neo_actual = safe_read_json(neo_actual_path) if neo_actual_path else None
-
-    if not (flp and vroom and neo and neo_actual):
-        continue
+for name in sorted(instances):
+    stem = Path(name).stem
+    flp = json.loads((DIR_FLP / stem / "FLPVRP" / "run_1.json").read_text())
+    vroom = json.loads((DIR_FLP / stem / "VROOM" / "run_1.json").read_text())
+    runs = [json.loads((DIR_NEO / stem / f"run_{i + 1}.json").read_text()) for i in range(n_runs)]
+    if any(r["instance"] != name for r in [flp, vroom, *runs]):
+        raise ValueError(f"Instance mismatch for {name}")
+    if flp["gurobi_seed"] != 0 or any(r["gurobi_seed"] != i for i, r in enumerate(runs)):
+        raise ValueError(f"Unexpected solver seed for {name}")
+    neo = runs[0]
 
     flp_opened_idx, flp_fac_cost = flatten_opened_indices(flp)
     neo_opened_idx, neo_fac_cost = flatten_opened_indices(neo)
@@ -147,7 +122,8 @@ for stem in all_stems:
     alloc_norm_sameS = np.nan
     ident_alloc_sameS = None
 
-    if flp_assign is not None and neo_assign is not None and len(flp_assign) == len(neo_assign):
+    if (flp_assign and neo_assign and len(flp_assign) == len(neo_assign)
+            and set(flp_assign) <= set(flp_opened_idx) and set(neo_assign) <= set(neo_opened_idx)):
         n_c = len(flp_assign)
         alloc_count = sum(1 for i in range(n_c) if flp_assign[i] != neo_assign[i])
         alloc_norm = alloc_count / max(1, n_c)
@@ -155,21 +131,20 @@ for stem in all_stems:
             alloc_norm_sameS = alloc_norm
             ident_alloc_sameS = (alloc_count == 0)
     else:
-        alloc_norm = np.nan
+        raise ValueError(f"Missing or inconsistent assignments for {name}")
 
-    r_flp_travel = vroom.get("objective", {}).get("routing_total")
-    num_routes_flp = sum(
-        info.get("num_routes") 
-        for info in vroom.get("per_depot", {}).values()
-    )
-    r_flp = r_flp_travel
-
-    r_neo = neo_actual.get("objective", {}).get("vrp_actual")
-    r_diff = r_neo - r_flp if not (np.isnan(r_flp) or np.isnan(r_neo)) else np.nan
+    r_flp = vroom["objective"]["routing_total"]
+    r_neo = neo["objective"]["vrp_actual"]
+    r_diff = r_neo - r_flp
+    fo = vroom["objective"]["lrp_total"]
+    no = neo["objective"]["lrp_total_actual"]
 
     rows.append({
-        "instance": f"{stem}.dat",
-        "size": extract_size_from_stem(stem),
+        "instance": name,
+        "size": n_c,
+        "flp_objective": fo,
+        "neo_objective": no,
+        "relative_reduction_pct": 100 * (fo - no) / fo,
 
         "OpenDepots_FLPVRP": dep_flp,
         "OpenDepots_NEOLRP": dep_neo,
@@ -189,6 +164,15 @@ for stem in all_stems:
         "Identical_Allocation_ifSameOpen": ("" if ident_alloc_sameS is None else bool(ident_alloc_sameS)),
     })
 
+    if n_runs == 5:
+        avg = math.fsum(r["objective"]["lrp_total_actual"] for r in runs) / n_runs
+        rows[-1].update(neo_five_run_mean=avg, relative_reduction_five_run_pct=100 * (fo - avg) / fo)
+
+stats = {"seed_0": summary(rows, "neo_objective")}
+if n_runs == 5:
+    stats["five_run_neo_means"] = summary(rows, "neo_five_run_mean")
+Path(OUT_CSV).with_suffix(".json").write_text(json.dumps(stats, indent=2) + "\n")
+
 df = pd.DataFrame(rows).sort_values(["size", "instance"])
 print(df)
 
@@ -203,8 +187,8 @@ def yesno(b):
 
 def _display_instance_name(name: str):
     base = name
-    if base.endswith(".dat"):
-        base = base[:-4]
+    if base.endswith((".dat", ".json")):
+        base = Path(base).stem
     if base.startswith("coord"):
         base = base[len("coord"):]
         if base.startswith("-"):
@@ -213,17 +197,17 @@ def _display_instance_name(name: str):
 
 
 def write_instance_table(df: pd.DataFrame, path: str):
-    df2 = df[df["size"].isin([20, 50, 100, 200])].copy().sort_values(["size", "instance"])
+    decimals = 2 if dataset in ("T_tuzun", "B_barreto") else 0
 
     def fmt_i(x): return f"{int(x)}" if pd.notna(x) else ""
-    def fmt_f0(x): return f"{int(round(x))}" if pd.notna(x) else ""
+    def fmt_cost(x): return f"{x:.{decimals}f}" if pd.notna(x) else ""
     def fmt_f3(x): return f"{x:.3f}" if pd.notna(x) else "—"
 
     L = []
     L.append(r"\begin{table}")
     L.append(r"\centering")
-    L.append(r"\caption{Instance-wise comparison of FLP-VRP and NEO-DS on the $\mathbb{P}$ benchmark set of " + "\n" +
-             r"\citet{prins2004nouveaux}. " + "\n" +
+    L.append(r"\caption{Instance-wise comparison of FLP-VRP and NEO-DS (seed 0) on the $\mathbb{" +
+             dataset[0] + r"}$ benchmark. " + "\n" +
              r"For each instance: " + "\n" +
              r"$n^{\text{open}}$ is the number of opened depots; " + "\n" +
              r"$F$ is the total fixed facility cost; " + "\n" +
@@ -234,8 +218,9 @@ def write_instance_table(df: pd.DataFrame, path: str):
              r"$\Delta R = R_{\text{NEO}} - R_{\text{FLP}}$. " + "\n" +
              r"$\|\Delta \mathcal{D}\|_{\text{norm}}$ measures the normalized symmetric difference between opened-depot sets. " + "\n" +
              r"$\|\Delta A\|_{\text{norm}}$ measures the normalized Hamming distance between customer assignments, computed only when both methods open the same depot set.}")
-    L.append(r"\label{tab:flp_vrp}")
-    L.append(r"\small")
+    label_index = len(L)
+    L.append(r"\label{tab:flp_vrp" + suffix + "}")
+    L.append(r"\scriptsize")
     L.append(r"\setlength{\tabcolsep}{2pt}")
 
     L.append(r"\begin{tabular}{l r r r  r r r  r r r r  r c}")
@@ -262,7 +247,12 @@ def write_instance_table(df: pd.DataFrame, path: str):
     )
     L.append(r"\midrule")
 
-    for _, r in df2.iterrows():
+    header = L.copy()
+    for i, (_, r) in enumerate(df.iterrows()):
+        if i and i % 36 == 0:
+            L.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}"])
+            header[label_index] = r"\label{tab:flp_vrp" + suffix + f"_{i // 36 + 1}" + "}"
+            L.extend(header)
         inst_clean = _display_instance_name(str(r["instance"]))
 
         L.append(
@@ -271,16 +261,16 @@ def write_instance_table(df: pd.DataFrame, path: str):
                 inst_clean,
 
                 fmt_i(r["OpenDepots_FLPVRP"]),
-                fmt_f0(r["FixedFacilityCost_FLPVRP"]),
-                fmt_f0(r["Routing_FLPVRP"]),
+                fmt_cost(r["FixedFacilityCost_FLPVRP"]),
+                fmt_cost(r["Routing_FLPVRP"]),
 
                 fmt_i(r["OpenDepots_NEOLRP"]),
-                fmt_f0(r["FixedFacilityCost_NEOLRP"]),
-                fmt_f0(r["Routing_NEOLRP"]),
+                fmt_cost(r["FixedFacilityCost_NEOLRP"]),
+                fmt_cost(r["Routing_NEOLRP"]),
 
                 fmt_i(r["OpenDepots_Diff_NEOLRP_minus_FLPVRP"]),
-                fmt_f0(r["FixedFacilityCost_Diff_NEOLRP_minus_FLPVRP"]),
-                fmt_f0(r["Routing_Diff_NEOLRP_minus_FLPVRP"]),
+                fmt_cost(r["FixedFacilityCost_Diff_NEOLRP_minus_FLPVRP"]),
+                fmt_cost(r["Routing_Diff_NEOLRP_minus_FLPVRP"]),
                 fmt_f3(r["OpenedSet_DiffNorm"]),
 
                 fmt_f3(r["Alloc_DiffNorm_ifSameOpen"]),

@@ -1,21 +1,28 @@
 """
-Main entry point for solving benchmark CLRP instances using the FLP-VRP appraoch.
-First solves CFLP (using SCIP) to determine depot locations then VROOM to compute vehicle routes by solving CVRP.
+Main entry point for solving benchmark CLRP instances using the FLP-VRP approach.
+Solves the FLP with Gurobi and the depot-level CVRPs with VROOM.
 Saves results to Excel and JSON files for analysis.
 """
 
-from flp_solver import createFlp
-from vrp_solver_vroom import dataCvrp
+import argparse
 import os
 import openpyxl
-from dataparse import create_data
 from datetime import datetime
 import logging
 import sys
 import json
 from pathlib import Path
 
-SOLN_DIR = Path("results/solutions_flpvrp")
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "neo-lrp"))
+from core import create_data
+from flp_solver import createFlp
+from vrp_solver_vroom import dataCvrp
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--dataset", default="P_prodhon", choices=["P_prodhon", "T_tuzun", "B_barreto", "S_schneider"])
+dataset = parser.parse_args().dataset
+SOLN_DIR = ROOT / "flpvrp" / "results" / "solutions_flpvrp" / dataset
 SOLN_DIR.mkdir(parents=True, exist_ok=True)
 
 def dump_json(path: Path, payload: dict):
@@ -26,41 +33,9 @@ def dump_json(path: Path, payload: dict):
 log_dir = "log_files"
 os.makedirs(log_dir, exist_ok=True)
 
-directory_path = "NEO-LRP/benchmark_instances/P_prodhon"
-existing_excel_file = "NEO-LRP/flpvrp/lp_results.xlsx" 
-
-bks_dict = {
-    "coord20-5-1.dat": 54793,
-    "coord20-5-1b.dat": 39104,
-    "coord20-5-2.dat": 48908,
-    "coord20-5-2b.dat": 37542,
-    "coord50-5-1.dat": 90111,
-    "coord50-5-1b.dat": 63242,
-    "coord50-5-2.dat": 88293,
-    "coord50-5-2b.dat": 67308,
-    "coord50-5-2bBIS.dat": 51822,
-    "coord50-5-2BIS.dat": 84055,
-    "coord50-5-3.dat": 86203,
-    "coord50-5-3b.dat": 61830,
-    "coord100-5-1.dat": 274814,
-    "coord100-5-1b.dat": 213568,
-    "coord100-5-2.dat": 193671,
-    "coord100-5-2b.dat": 157095,
-    "coord100-5-3.dat": 200079,
-    "coord100-5-3b.dat": 152441,
-    "coord100-10-1.dat": 287661,
-    "coord100-10-1b.dat": 230989,
-    "coord100-10-2.dat": 243590,
-    "coord100-10-2b.dat": 203988,
-    "coord100-10-3.dat": 250882,
-    "coord100-10-3b.dat": 203114,
-    "coord200-10-1.dat": 474702,
-    "coord200-10-1b.dat": 375177,
-    "coord200-10-2.dat": 448077,
-    "coord200-10-2b.dat": 373696,
-    "coord200-10-3.dat": 469433,
-    "coord200-10-3b.dat": 362320
-}
+directory_path = ROOT / "benchmark_instances" / dataset
+existing_excel_file = SOLN_DIR / "lp_results.xlsx"
+bks_dict = json.loads((ROOT / "neo-lrp" / "configs" / "BKS" / f"{dataset}.json").read_text())
 
 headers = [
     "Instance",
@@ -143,7 +118,7 @@ for filename in bks_dict.keys():
 
         ans = create_data(file_path)
         flp_solver = createFlp(ans)
-        flp_results = flp_solver.flp()
+        flp_results = flp_solver.flp(capacitated=dataset != "T_tuzun")
         sur_cost = flp_results[6] 
 
         if not hasattr(flp_solver, "last_solution") or flp_solver.last_solution is None:
@@ -154,6 +129,7 @@ for filename in bks_dict.keys():
             dump_json(flp_json, {
                 "instance": filename,
                 "run_index": run_index + 1,
+                "gurobi_seed": 0,
                 **flp_solver.last_solution
             })
 

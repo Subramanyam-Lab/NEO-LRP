@@ -1,12 +1,12 @@
 """
-Capaciated Facility Location Problem (CFLP) solver using OR-Tools SCIP.
+Facility location problem solver using Gurobi through OR-Tools.
 Assigns customers to depots by minimizing facility opening costs and assignment distances.
 Outputs opened facilities, customer assignments, and solution costs.
 """
 
 from ortools.linear_solver import pywraplp
 import logging
-from dataparse import  dist_calc
+from dataparse import dist_calc
 from datetime import datetime
 import os
 import sys
@@ -26,9 +26,17 @@ class createFlp():
         self.rc=ans[8]
         self.rc_cal_index=ans[9]
 
-    def flp(self):
+    def flp(self, capacitated=True):
         dist=dist_calc(self.dep_cord,self.cus_cord,self.rc_cal_index)
-        solver = pywraplp.Solver.CreateSolver('SCIP')
+        solver = pywraplp.Solver.CreateSolver('GUROBI')
+        if solver is None or "10.0.3" not in solver.SolverVersion():
+            raise RuntimeError("Gurobi 10.0.3 is required")
+        solver.EnableOutput()
+        solver.SetTimeLimit(3600000)
+        if not solver.SetSolverSpecificParametersAsString("Threads 4\n"):
+            raise RuntimeError("Gurobi did not accept the thread limit")
+        params = pywraplp.MPSolverParameters()
+        params.SetDoubleParam(pywraplp.MPSolverParameters.RELATIVE_MIP_GAP, 0.01)
 
         # x[i, j] = 1 if customer i served by facility j
         x = {}
@@ -45,10 +53,13 @@ class createFlp():
         for i in range(self.cust_no):
             solver.Add(sum(x[i, j] for j in range(self.depot_no)) == 1)
 
-        # Facility capacity constraints
-        for j in range(self.depot_no):
-            solver.Add(
-                sum(x[(i, j)] * self.cust_demand[i] for i in range(self.cust_no)) <= (y[j] * self.depot_capacity[j] ))
+            for j in range(self.depot_no):
+                solver.Add(x[i, j] <= y[j])
+
+        if capacitated:
+            for j in range(self.depot_no):
+                solver.Add(sum(x[i, j] * self.cust_demand[i] for i in range(self.cust_no))
+                           <= y[j] * self.depot_capacity[j])
 
         # Objective: minimize facility opening + assignment costs
         fac_obj=[y[j]*self.facility_cost[j] for j in range(self.depot_no)]
@@ -58,54 +69,26 @@ class createFlp():
         solver.Minimize(solver.Sum(obj_exp))
 
         st1=datetime.now()
-        status = solver.Solve()
+        status = solver.Solve(params)
         ed1=datetime.now()
         exec_time=(ed1-st1).total_seconds()
 
-        if status == pywraplp.Solver.OPTIMAL:
-            print('Solution:')
-            print('Objective value =', solver.Objective().Value())
-            
-            flp_cost=sum([var.solution_value() for var in fac_obj])
+        if status not in (pywraplp.Solver.OPTIMAL, pywraplp.Solver.FEASIBLE):
+            raise RuntimeError(f"No FLP incumbent. Solver status {status}")
 
-            fac_cost = float(sum(var.solution_value() for var in fac_obj))
-            sur_cost = float(sum(var.solution_value() for var in dist_factor))
-            total_obj = fac_cost + sur_cost
-
-            opened_vector = [int(y[j].solution_value()) for j in range(self.depot_no)]
-            opened_indices = [j for j, v in enumerate(opened_vector) if v == 1]
-            closed_indices = [j for j, v in enumerate(opened_vector) if v == 0]
-
-            assign_depot = []
-            for i in range(self.cust_no):
-                j_star = None
-                for j in range(self.depot_no):
-                    if x[i, j].solution_value() > 0.5:
-                        j_star = j
-                        break
-                assign_depot.append(j_star if j_star is not None else -1)
-
-            depot_to_customers = {j: [] for j in opened_indices}
-            for i, j in enumerate(assign_depot):
-                if j in depot_to_customers:
-                    depot_to_customers[j].append(i)
-
-            logging.info(f"Objective value of FLP {flp_cost}")
-            flp_dict={}
-            for j in range(self.depot_no):
-                print('facility {} is {}'.format(j,y[j].solution_value()))
-                logging.info(f"Facilities {j} is {y[j].solution_value()}")
-                if y[j].solution_value()==1:
-                    ls=[]
-                    for i in range(self.cust_no):          
-                        if x[i,j].solution_value()==1:
-                            ls.append(i)
-                    
-                    flp_dict[j]=ls
-
-        else:
-            print('The problem does not have an optimal solution.')
-
+        opened_vector = [int(y[j].solution_value() > 0.5) for j in range(self.depot_no)]
+        opened_indices = [j for j, v in enumerate(opened_vector) if v]
+        closed_indices = [j for j, v in enumerate(opened_vector) if not v]
+        assign_depot = []
+        flp_dict = {j: [] for j in opened_indices}
+        for i in range(self.cust_no):
+            j, = [j for j in range(self.depot_no) if x[i, j].solution_value() > 0.5]
+            assign_depot.append(j)
+            flp_dict[j].append(i)
+        depot_to_customers = flp_dict
+        flp_cost = fac_cost = math.fsum(self.facility_cost[j] for j in opened_indices)
+        sur_cost = math.fsum(dist[j][i] for i, j in enumerate(assign_depot))
+        total_obj = fac_cost + sur_cost
         rout_dist={}
         fac_cust_dem={}
         cust_dem_fac={}
@@ -149,7 +132,7 @@ class createFlp():
                 "cust_demand": list(map(int, self.cust_demand)),
                 "dep_coords": [list(map(float, xy)) for xy in self.dep_cord],
                 "cus_coords": [list(map(float, xy)) for xy in self.cus_cord],
-                "distance_surrogate": "out-and-back"
+                "distance_surrogate": "direct"
             }
         }
 
