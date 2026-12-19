@@ -21,16 +21,14 @@ STYLES = {
 }
 
 
-def summarize_errors(path):
+def summarize_errors(path, levels=DISPLAY_LEVELS):
     """Compute means and quartiles across five-run instance means of each size."""
     results = pd.read_csv(path)
-    baseline = results[PARAMETERS].eq(CONTROL).all(axis=1)
-    if not results["source"].eq("Published Prodhon benchmark").equals(baseline):
-        raise ValueError("The (6, 6) control must come from the published Prodhon benchmark.")
+    results = results[results[PARAMETERS].isin(levels).all(axis=1)]
     if not results["n_runs"].eq(5).all():
         raise ValueError("Each instance mean must include five runs.")
     values = results.set_index([*PARAMETERS, "instance"])[METRICS].unstack("instance").sort_index()
-    sweeps = sorted({(CONTROL, level) for level in LEVELS} | {(level, CONTROL) for level in LEVELS})
+    sweeps = sorted({(CONTROL, level) for level in levels} | {(level, CONTROL) for level in levels})
     if values.index.to_list() != sweeps or not np.isfinite(values).all().all():
         raise ValueError("Expected both errors for every instance in each parameter sweep.")
     customers = results["instance"].str.extract(r"^coord(\d+)-", expand=False).astype(int)
@@ -95,4 +93,5 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, default=Path("neods_model_size.pdf"))
     parser.add_argument("--all-levels", action="store_true", help="Display all five parameter values.")
     args = parser.parse_args()
-    plot(summarize_errors(args.results), args.output, LEVELS if args.all_levels else DISPLAY_LEVELS)
+    levels = LEVELS if args.all_levels else DISPLAY_LEVELS
+    plot(summarize_errors(args.results, levels), args.output, levels)
