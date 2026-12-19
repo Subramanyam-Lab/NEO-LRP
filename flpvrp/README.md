@@ -4,35 +4,34 @@ This part of the repo implements code related to the **value of location allocat
 
 ## Step 1: Run Main
 
-Run `main.py` to solve FLP-VRP on benchmark instances of Set P:
+Run `main.py` from `flpvrp/` to solve FLP-VRP on benchmark instances of P, T, B and S.
 
 ```bash
-python main.py
+python main.py --dataset P_prodhon
 ```
 
-**Before running**, please verify these paths in `main.py`:
-- `directory_path` - Path to benchmark instances (Set P)
-- `existing_excel_file` - Path for output Excel file
+The supported datasets are `P_prodhon`, `T_tuzun`, `B_barreto` and `S_schneider`. We solve the FLP using Gurobi 10.0.3 (MIP gap of 1%, time limit of 3600 seconds and seed 0) and the CVRPs using VROOM (5 seconds per depot).
 
 **Expected outputs:**
-- `lp_results.xlsx` - Excel file with results on set P
-- `results/solutions_flpvrp/` - JSON solution files for each instance
+- `results/solutions_flpvrp/<DATASET>/lp_results.xlsx` - Excel results
+- `results/solutions_flpvrp/<DATASET>/` - JSON solution files for each instance
 
 ## Step 2: Generate Comparison Tables
 
 Run `generate_tables.py` to create instance-wise comparisons:
 
 ```bash
-python generate_tables.py
+python generate_tables.py --dataset P_prodhon
 ```
 
-**Before running**, verify these paths in `generate_tables.py`:
-- `DIR_FLP` - Path to FLP-VRP solutions excel that was generated in Step 1
-- `DIR_NEO` - Path to NEO-DS solutions that was generated when you ran the NEO-DS (main section results of our paper)
+Please ensure that you have run NEO-DS on the corresponding benchmark. The instance-wise comparison uses seed 0. We also report statistics using the average over five NEO-DS runs.
 
 **Expected outputs:**
 - `surrogate_analysis.csv` - Numerical comparison data
+- `surrogate_analysis.json` - Summary statistics
 - `table_value_loc_alloc_instances.tex` - Instance-wise LaTeX table (presented in paper)
+
+For T, B and S the output filenames have the suffix `_T`, `_B` and `_S` respectively.
 
 ## Step 3: Visualizations
 
@@ -43,7 +42,6 @@ python plot_comparison.py
 ```
 
 **Before running**:
-- Verify `DIR_FLP` and `DIR_NEO` paths in `plot_comparison.py`
 - **Requires TeXLive** (or similar LaTeX distribution) for rendering
 
 **Expected outputs:**
