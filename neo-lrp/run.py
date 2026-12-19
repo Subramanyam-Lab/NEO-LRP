@@ -18,6 +18,9 @@ import argparse
 import json
 from datetime import datetime
 from collections import defaultdict
+from statistics import mean, stdev
+
+import gurobipy as gp
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
@@ -77,6 +80,7 @@ def write_solution_json(output_path, result, ans, solver_choice, run_index):
     solution_dict = {
         "instance": result["instance"],
         "run_index": run_index,
+        "gurobi_seed": result.get("gurobi_seed"),
         "method": "NEO_LRP",
         "model_type": result.get("model_type", "deepsets"),
         "timestamp": datetime.now().isoformat(),
@@ -111,6 +115,7 @@ def write_solution_json(output_path, result, ans, solver_choice, run_index):
         "routes_info": result.get("routes_info", []),
         "num_routes": result.get("num_routes"),
         "gap_signed": result.get("gap"),
+        "prediction_gap_abs": result.get("prediction_gap_abs"),
         "gap_abs": abs(result["gap"]) if result.get("gap") is not None else None,
     }
     
@@ -140,6 +145,7 @@ def write_plot_json(output_path, result, ans):
         per_depot[dkey]["routes"].append(rt)
     
     plot_payload = {
+        "gurobi_seed": result.get("gurobi_seed"),
         "data": {
             "dep_coords": [[float(x), float(y)] for x, y in ans[2]],
             "cus_coords": [[float(x), float(y)] for x, y in ans[3]],
@@ -180,12 +186,6 @@ def result_to_excel_row(result, solver_name):
             "vrpeasy model solve time": None,
         }
     
-    vrp_actual = result.get("vrp_cost_actual")
-    vrp_nn = result.get("vrp_cost_nn")
-    prediction_gap_abs = None
-    if vrp_actual and vrp_actual > 0 and vrp_nn is not None:
-        prediction_gap_abs = abs(vrp_nn - vrp_actual) / vrp_actual * 100
-    
     return {
         "Instance": result["instance"],
         "Model_Type": result.get("model_type", "deepsets"),
@@ -193,7 +193,7 @@ def result_to_excel_row(result, solver_name):
         "Status": "SUCCESS",
         "Error": None,
         "Optimization_gap_signed": result.get("gap"),
-        "Prediction_gap_abs": prediction_gap_abs,
+        "Prediction_gap_abs": result.get("prediction_gap_abs"),
         "NN model execution time": result.get("lrp_solve_time"),
         "LRP_total_actual": result.get("lrp_total_actual"),
         "LRP_total_nn": result.get("lrp_total_nn"),
@@ -205,6 +205,10 @@ def result_to_excel_row(result, solver_name):
         "vroom model solve time": result.get("vrp_solve_time") if solver_name == "vroom" else None,
         "ortools model solve time": result.get("vrp_solve_time") if solver_name == "ortools" else None,
         "vrpeasy model solve time": result.get("vrp_solve_time") if solver_name == "vrpeasy" else None,
+        "gap_std": result.get("gap_std"),
+        "E_pred_std": result.get("E_pred_std"),
+        "T_LA_std": result.get("T_LA_std"),
+        "T_total_std": result.get("T_total_std"),
     }
 
 
@@ -250,11 +254,9 @@ def run_single_instance(config, file_path, phi_loc, rho_loc, normalization, solv
         file_path, "log.txt", phi_loc, rho_loc,
         cost_normalization=normalization
     )
-    lrp_ed = datetime.now()
-    lrp_solve_time = (lrp_ed - lrp_st).total_seconds()
-    
     if lrp_result is None:
         raise RuntimeError(f"lrp model returned none for instance {filename}")
+    lrp_solve_time = lrp_result[5]
     
     flp_dict = {}
     for j in range(len(lrp_result[0])):
@@ -317,6 +319,7 @@ def run_single_instance(config, file_path, phi_loc, rho_loc, normalization, solv
             print(f"  depot {f}: {len(cust_list)} customers, {num_routes} routes, cost={var_cost:.2f}")
     
     exec_time = (datetime.now() - lrp_st).total_seconds()
+    flp_cost = sum(ans[7][j] for j in flp_dict)
     
     if solver_failures:
         print(f"\n  [error] solver failed on {len(solver_failures)}/{len(flp_dict)} depots!")
@@ -327,7 +330,7 @@ def run_single_instance(config, file_path, phi_loc, rho_loc, normalization, solv
             "failed_depots": solver_failures,
             "open_depots": list(flp_dict.keys()),
             "assignments": {j: cust_list for j, cust_list in flp_dict.items()},
-            "flp_cost": lrp_result[2],
+            "flp_cost": flp_cost,
             "vrp_cost_nn": lrp_result[3],
             "vrp_cost_actual": None,
             "lrp_total_actual": None,
@@ -342,7 +345,6 @@ def run_single_instance(config, file_path, phi_loc, rho_loc, normalization, solv
             "error": f"solver failed on {len(solver_failures)} depot(s)"
         }, ans
     
-    flp_cost = lrp_result[2]
     vrp_cost_nn = lrp_result[3]
     lrp_cost_nn = flp_cost + vrp_cost_nn
     actual_lrp_cost = flp_cost + total_vrp_cost
@@ -374,6 +376,7 @@ def run_single_instance(config, file_path, phi_loc, rho_loc, normalization, solv
         "num_routes": total_routes,
         "bks": bks,
         "gap": gap,
+        "prediction_gap_abs": 100 * abs(vrp_cost_nn - total_vrp_cost) / total_vrp_cost if total_vrp_cost > 0 else None,
         "exec_time": exec_time,
         "lrp_solve_time": lrp_solve_time,
         "vrp_solve_time": total_vrp_solve_time,
@@ -382,7 +385,7 @@ def run_single_instance(config, file_path, phi_loc, rho_loc, normalization, solv
 
 
 def average_results(results):
-    """Average numeric fields across multiple runs."""
+    """Compute means and sample standard deviations across successful runs."""
     if len(results) == 1:
         return results[0]
     
@@ -398,13 +401,18 @@ def average_results(results):
     numeric_fields = [
         "flp_cost", "vrp_cost_nn", "vrp_cost_actual", 
         "lrp_total_nn", "lrp_total_actual", "num_routes",
-        "gap", "exec_time", "lrp_solve_time", "vrp_solve_time"
+        "gap", "prediction_gap_abs", "exec_time", "lrp_solve_time", "vrp_solve_time"
     ]
     
+    std_fields = {"gap": "gap_std", "prediction_gap_abs": "E_pred_std", "lrp_solve_time": "T_LA_std"}
     for field in numeric_fields:
         values = [r[field] for r in successful if r.get(field) is not None]
         if values:
-            avg[field] = sum(values) / len(values)
+            avg[field] = mean(values)
+        if field in std_fields and len(values) > 1:
+            avg[std_fields[field]] = stdev(values)
+    if len(successful) > 1:
+        avg["T_total_std"] = stdev(r["lrp_solve_time"] + r["vrp_solve_time"] for r in successful)
     
     return avg
 
@@ -536,11 +544,13 @@ def main():
             if args.num_runs > 1:
                 print(f"\n--- run {run_index}/{args.num_runs} ---")
             
+            gp.setParam("Seed", run)
             result, ans = run_single_instance(
                 config, file_path, phi_loc, rho_loc,
                 args.normalization, args.solver, bks_dict, args.model_type
             )
             result["run"] = run_index
+            result["gurobi_seed"] = run
             result["solver"] = args.solver
             result["normalization"] = args.normalization
             result["N"] = args.N

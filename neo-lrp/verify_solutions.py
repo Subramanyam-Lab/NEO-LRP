@@ -1,10 +1,11 @@
 """
-Verify solution JSONs by recomputing costs from routes.
+Verify each run by recomputing costs from saved routes and checking the recorded seed.
 """
 
 import os
 import json
 import math
+from itertools import product
 import numpy as np
 import sys
 
@@ -128,6 +129,7 @@ def verify_instance(dat_path, json_path):
     
     return {
         "instance": instance_name,
+        "gurobi_seed": sol.get("gurobi_seed"),
         "rc_cal_index": rc_cal_index,
         "recomputed_flp": recomputed_flp_cost,
         "recomputed_fixed_vrp": recomputed_fixed_vrp_cost,
@@ -151,13 +153,18 @@ def main():
     parser.add_argument('--solver', type=str, default='vroom')
     parser.add_argument('--normalization', type=str, default='cost_over_fi')
     parser.add_argument('--N', type=int, default=110000)
+    parser.add_argument('--num_runs', type=int, default=5)
+    parser.add_argument('--instance')
+    parser.add_argument('--output_dir', default=os.path.join(SCRIPT_DIR, "output"))
     args = parser.parse_args()
+    if args.num_runs < 1:
+        parser.error('--num_runs must be positive')
     
     # Paths
     BASE_DIR = os.path.dirname(SCRIPT_DIR)
     INSTANCES_DIR = os.path.join(BASE_DIR, "benchmark_instances", args.dataset)
     SOLUTIONS_DIR = os.path.join(
-        SCRIPT_DIR, "output", args.dataset,
+        args.output_dir, args.dataset,
         f"{args.model_type}_{args.solver}_{args.normalization}_{args.N}"
     )
     
@@ -174,28 +181,28 @@ def main():
     print(f"{'~'*60}")
     
     if not os.path.exists(SOLUTIONS_DIR):
-        print(f"ERROR: Solutions directory not found: {SOLUTIONS_DIR}")
-        return
-    
-    # Get file extension
-    ext = ".json" if args.dataset == "S_schneider" else ".dat"
-    
+        parser.error(f"Solutions directory not found: {SOLUTIONS_DIR}")
+
+    with open(os.path.join(SCRIPT_DIR, "configs", "BKS", f"{args.dataset}.json")) as f:
+        instances = [args.instance] if args.instance else sorted(json.load(f))
+
     results = []
     mismatches = []
-    
-    for filename in sorted(os.listdir(INSTANCES_DIR)):
-        if not filename.endswith(ext):
-            continue
-        
+    missing = 0
+
+    for filename, run_index in product(instances, range(1, args.num_runs + 1)):
         instance_stem = os.path.splitext(filename)[0]
         dat_path = os.path.join(INSTANCES_DIR, filename)
-        json_path = os.path.join(SOLUTIONS_DIR, instance_stem, "run_1.json")
+        json_path = os.path.join(SOLUTIONS_DIR, instance_stem, f"run_{run_index}.json")
         
-        print(f"\n--- {instance_stem} ---")
+        print(f"\n--- {instance_stem}, run {run_index} ---")
         
         result = verify_instance(dat_path, json_path)
         if result is None:
+            missing += 1
             continue
+        if result["gurobi_seed"] is not None and result["gurobi_seed"] != run_index - 1:
+            raise ValueError(f"Unexpected Gurobi seed in {json_path}")
         
         results.append(result)
         
@@ -212,20 +219,23 @@ def main():
             print(f"  MATCH")
         else:
             print(f"  MISMATCH")
-            mismatches.append(result)
+            mismatches.append((run_index, result))
     
     # Summary
     print(f"\n{'~'*60}")
     print(f"SUMMARY")
     print(f"{'~'*60}")
-    print(f"Total instances checked: {len(results)}")
+    print(f"Total runs checked:      {len(results)}")
+    print(f"Missing:                 {missing}")
     print(f"Matches:                 {len(results) - len(mismatches)}")
     print(f"Mismatches:              {len(mismatches)}")
     
     if mismatches:
         print(f"\nMismatched instances:")
-        for m in mismatches:
-            print(f"  {m['instance']}: diff = {m['diff']:.2f}")
+        for run_index, m in mismatches:
+            print(f"  {m['instance']}, run {run_index}: diff = {m['diff']:.2f}")
+    if missing or mismatches:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

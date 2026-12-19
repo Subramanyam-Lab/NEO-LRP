@@ -73,7 +73,7 @@ def _create_data_dat(file_loc):
     cust_dem = [int(data[i][0]) for i in range(idx, idx + no_cust)]
     idx += no_cust
 
-    open_dep_cost = [int(data[i][0]) for i in range(idx, idx + no_depot)]
+    open_dep_cost = [data[i][0] for i in range(idx, idx + no_depot)]
     idx += no_depot
 
     route_cost = int(data[idx][0])
