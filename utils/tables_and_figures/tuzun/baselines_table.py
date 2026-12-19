@@ -1,18 +1,19 @@
 """
 Generate latex table comparing NEO-DS against state-of-the-art heuristics
 (HCC-500K, TSBA_speed, GRASP/VNS, HALNS, GANCP) on the Tuzun-Burke benchmark. Reads NEO-DS
-results from Excel or CSV and merges them into a pre-defined latex template with
+results from saved runs, Excel or CSV and merges them into a pre-defined latex template with
 computed averages for all methods.
 """
 import pandas as pd
 import re
 import numpy as np
 import argparse
+import sys
 import json
 from pathlib import Path
 
-excel_ds = (Path(__file__).resolve().parents[3] /
-            "neo-lrp/output/T_tuzun/T_tuzun_deepsets_110000_cost_over_fi_vroom.xlsx")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from benchmark_results import average, load_results
 
 
 def normalize_instance(name: str) -> str:
@@ -25,14 +26,13 @@ args = parser.parse_args()
 
 if args.results:
     df_ds = pd.read_csv(args.results, dtype={"Instance": str})
+    df_ds["Instance"] = df_ds["Instance"].apply(normalize_instance)
 else:
-    df_ds = pd.read_excel(excel_ds, sheet_name="results", header=0)
-    df_ds.columns = df_ds.columns.astype(str).str.strip()
-    df_ds["gap"] = df_ds["Optimization_gap_signed"]
-    df_ds["T_LA"] = df_ds["NN model execution time"]
-    df_ds["T_total"] = df_ds["NN model execution time"] + df_ds["vroom model solve time"]
+    df_ds, runs = load_results("T_tuzun", normalize_instance)
+    if runs is not None:
+        df_ds.loc["Average"] = average(df_ds, runs)
+    df_ds = df_ds.reset_index()
 
-df_ds["Instance"] = df_ds["Instance"].apply(normalize_instance)
 neo_ds_dict = {row["Instance"]: (row["gap"], row["T_LA"], row["T_total"]) for _, row in df_ds.iterrows()}
 neo_ds_std = {
     row["Instance"]: (row.get("gap_std"), row.get("T_LA_std"), row.get("T_total_std"))
@@ -71,7 +71,7 @@ Instance & BKS
 & $E^{\text{gap}}_{\text{BKS}}$ (\%) & $T_{\text{total}}$ (s)
 & $E^{\text{gap}}_{\text{BKS}}$ (\%) & $T_{\text{total}}$ (s)
 & $E^{\text{gap}}_{\text{BKS}}$ (\%) & $T_{\text{total}}$ (s)
-& $E^{\text{gap}}_{\text{BKS}}$ (\%) & $T^{\text{LA}}$ (s) & $T_{\text{total}}$ (s) \\
+& $E^{\text{gap}}_{\text{BKS}}$ (\%) & $T_{\text{LA}}$ (s) & $T_{\text{total}}$ (s) \\
 \midrule
 111112 & 1467.68 & 0.54 & 275 & 0.07 & 23 & 2.29 & 65 & 0.00 & 163.22 & - & - & - \\
 111122 & 1448.37 & 1.13 & 321 & 0.44 & 24 & 2.05 & 81 & 0.01 & 239.21 & - & - & - \\
@@ -116,14 +116,14 @@ Instance & BKS
   & \multicolumn{2}{r}{Xeon E5-2430v2}
   & \multicolumn{2}{r}{Ryzen 9 3900X}
   & \multicolumn{2}{r}{Core i9-11900H}
-  & \multicolumn{3}{r}{Xeon Gold 6248R} \\
+  & \multicolumn{3}{r}{Xeon Gold 6342} \\
 \multicolumn{2}{l}{GHz}
   & \multicolumn{2}{r}{2.2}
   & \multicolumn{2}{r}{2.6}
   & \multicolumn{2}{r}{2.5}
   & \multicolumn{2}{r}{3.8}
   & \multicolumn{2}{r}{2.50}
-  & \multicolumn{3}{r}{3.00}\\
+  & \multicolumn{3}{r}{2.80}\\
 \bottomrule
 \end{tabular}
 \end{sidewaystable}
@@ -144,7 +144,7 @@ def update_line(line):
         line = line.rstrip("\\").strip()
         result = gancp_results[instance]
         bks = float(parts[1])
-        gap = 100 * abs(result["best_cost"] - bks) / bks
+        gap = 100 * (result["best_cost"] - bks) / bks
         runtime = result["runtime_s"]
         gancp_values[instance] = (gap, runtime)
         parts[10:10] = [f"{gap:.2f}", f"{runtime:.2f}"]

@@ -67,6 +67,7 @@ instance_pattern = re.compile(
 
 records = []
 for line in lines:
+    line = re.sub(r"\{?\\\(\\pm\s*[-\d.]+\\\)\}?", "", line)
     match = instance_pattern.search(line)
     if match:
         d = match.groupdict()

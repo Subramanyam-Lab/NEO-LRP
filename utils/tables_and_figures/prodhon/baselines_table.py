@@ -1,12 +1,14 @@
 """
 Generate latex table comparing NEO-DS against state-of-the-art heuristics
 (HCC-500K, TSBA_speed, GRASP/VNS, HALNS) on the Prodhon benchmark. Reads NEO-DS
-results from Excel and merges them into a pre-defined latex template.
+results from saved runs or Excel and merges them into a pre-defined latex template.
 """
-import pandas as pd
 import re
+import sys
+from pathlib import Path
 
-excel_ds = "NEO-LRP/neo-lrp/output/P_prodhon/P_prodhon_deepsets_110000_cost_over_fi_vroom.xlsx"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from benchmark_results import average, format_results, load_results
 
 
 def normalize_instance(name: str) -> str:
@@ -17,30 +19,11 @@ def normalize_instance(name: str) -> str:
     return "-".join(parts)
 
 
-df_ds = pd.read_excel(excel_ds, sheet_name="results", header=0)
-df_ds.columns = df_ds.columns.astype(str).str.strip()
-df_ds["Instance"] = df_ds["Instance"].apply(normalize_instance)
-df_ds["gap"] = df_ds["Optimization_gap_signed"]
-df_ds["T_LA"] = df_ds["NN model execution time"]
-df_ds["T_total"] = df_ds["NN model execution time"] + df_ds["vroom model solve time"]
-neo_ds_dict = {row["Instance"]: (row["gap"], row["T_LA"], row["T_total"]) for _, row in df_ds.iterrows()}
-
-block_groups_ds = {
-    "20-5": ["20-5"],
-    "50-5": ["50-5"],
-    "100": ["100-5", "100-10"],
-    "200-10": ["200-10"]
+df_ds, runs = load_results("P_prodhon", normalize_instance)
+block_avgs_ds = {
+    size: average(group, runs)
+    for size, group in df_ds.groupby(df_ds.index.str.split("-").str[0])
 }
-
-block_avgs_ds = {}
-for block_name, prefixes in block_groups_ds.items():
-    sub = pd.concat([df_ds[df_ds["Instance"].str.startswith(p)] for p in prefixes])
-    if not sub.empty:
-        block_avgs_ds[block_name] = (
-            sub["gap"].mean(),
-            sub["T_LA"].mean(),
-            sub["T_total"].mean()
-        )
 
 latex_text = r"""
 \begin{sidewaystable}
@@ -48,7 +31,7 @@ latex_text = r"""
 \label{tab:optimization_main_full_extended}
 \scriptsize
 \setlength{\tabcolsep}{2pt}
-\begin{tabular}{lrrrrrrrrrrrr}
+\begin{tabular}{@{}l r rr rr rr rr rrr@{}}
 \toprule
  & & \multicolumn{2}{c}{HCC-500K}
    & \multicolumn{2}{c}{TSBA$_\text{speed}$}
@@ -61,7 +44,7 @@ Instance & BKS
   & $E^{\text{gap}}_{\text{BKS}}$ (\%) & $T_{\text{total}}$ (s)
   & $E^{\text{gap}}_{\text{BKS}}$ (\%) & $T_{\text{total}}$ (s)
   & $E^{\text{gap}}_{\text{BKS}}$ (\%) & $T_{\text{total}}$ (s)
-  & $E^{\text{gap}}_{\text{BKS}}$ (\%) & $T^{\text{LA}}$ (s) & $T_{\text{total}}$ (s) \\
+  & $E^{\text{gap}}_{\text{BKS}}$ (\%) & $T_{\text{LA}}$ (s) & $T_{\text{total}}$ (s) \\
 \midrule
 20-5-1a & 54793 & 0.00 & 39 & 0.00 & 0.80 & 0.08 & 0.78 & 0.00 & 25.61 &  &  &  \\
 20-5-1b & 39104 & 0.00 & 54 & 0.00 & 0.53 & 0.00 & 0.67 & 0.00 & 21.30 &  &  &  \\
@@ -110,13 +93,13 @@ Average &  & 1.47 & 1172.67 & 0.37 & 125.96 & 1.25 & 715.53 & 0.22 & 1172.16 &  
   & \multicolumn{2}{r}{Xeon E5-2670}
   & \multicolumn{2}{r}{Xeon E5-2430v2}
   & \multicolumn{2}{r}{Ryzen 9 3900X}
-  & \multicolumn{3}{r}{Xeon Gold 6248R} \\
+  & \multicolumn{3}{r}{Xeon Gold 6342} \\
 \multicolumn{2}{l}{GHz}
   & \multicolumn{2}{r}{2.2}
   & \multicolumn{2}{r}{2.6}
   & \multicolumn{2}{r}{2.5}
   & \multicolumn{2}{r}{3.8}
-  & \multicolumn{3}{r}{3.00}\\
+  & \multicolumn{3}{r}{2.80}\\
 \bottomrule
 \end{tabular}
 \end{sidewaystable}
@@ -128,29 +111,14 @@ def update_line(line, current_block):
     if match:
         instance = match.group(1)
         parts = [p.strip() for p in line.split("&")]
+        parts[1] = f"{int(parts[1]):,}"
         parts[9] = f" {float(parts[9]):.0f} "
-        if instance in neo_ds_dict:
-            gap, t_la, t_total = neo_ds_dict[instance]
-            parts[10] = f" {gap:.2f} "
-            parts[11] = f" {t_la:.2f} "
-            parts[12] = f" {t_total:.2f} "
+        parts[10:13] = format_results(df_ds.loc[instance])
         return " & ".join(parts) + r" \\"
 
     if line.strip().startswith("Average"):
-        block_map = {
-            "20-5": "20-5",
-            "50-5": "50-5",
-            "100-5": "100",
-            "100-10": "100",
-            "200-10": "200-10"
-        }
-        merged = block_map[current_block]
         parts = [p.strip() for p in line.split("&")]
-        if merged in block_avgs_ds:
-            gap, t_la, t_total = block_avgs_ds[merged]
-            parts[10] = f" {gap:.2f} "
-            parts[11] = f" {t_la:.2f} "
-            parts[12] = f" {t_total:.2f} "
+        parts[10:13] = format_results(block_avgs_ds[current_block])
         parts = [f"\\textbf{{{p}}}" if p else "" for p in parts]
         return " & ".join(parts) + r" \\"
 
@@ -161,7 +129,7 @@ new_lines = []
 current_block = None
 
 for line in latex_text.splitlines():
-    block_match = re.match(r"(\d{2,3}-\d{1,2})", line.strip())
+    block_match = re.match(r"(\d+)-", line.strip())
     if block_match:
         current_block = block_match.group(1)
     if "&" in line and not line.strip().startswith("\\"):
