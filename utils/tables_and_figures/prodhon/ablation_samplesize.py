@@ -89,8 +89,8 @@ def load_txt_metrics(path):
     return metrics
 
 
-base_ds = "NEO-LRP/neo-lrp/output/P_prodhon"
-base_txt = "NEO-LRP/utils/tables_and_figures/prodhon"
+base_txt = os.path.dirname(os.path.abspath(__file__))
+base_ds = os.path.join(base_txt, "..", "..", "..", "neo-lrp", "output", "P_prodhon")
 
 ds_suffix = {
     "110": "P_prodhon_deepsets_110_cost_over_fi_vroom.xlsx",
@@ -244,7 +244,7 @@ ax.fill_between(df_scalability['Size'], lower_bound, upper_bound, alpha=0.08, co
 ax.set_xlabel(r"", labelpad=14)
 ax.set_ylabel(r"$E^{\mathrm{pred}}$ (\%)", labelpad=14)
 ax.set_xscale('log')
-ax.set_ylim(0, 45)
+ax.set_ylim(0, 60)
 ax.grid(True, linestyle='--', alpha=0.5)
 ax.text(0.5, -0.15, r"(c)", transform=ax.transAxes, ha="center", va="center", fontsize=22)
 

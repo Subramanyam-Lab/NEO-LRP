@@ -1,3 +1,6 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:320302fb545678b8cda30038ada5576c0521398bdf1ae7000b4bb9446738b8d0
-size 5055
+median_train_abs_gap: 2.557382106781006
+lower_quartile_train_abs_gap: 1.1459109783172607
+upper_quartile_train_abs_gap: 4.819289684295654
+median_test_abs_gap: 2.485177755355835
+lower_quartile_test_abs_gap: 1.1073258221149445
+upper_quartile_test_abs_gap: 4.730922222137451
