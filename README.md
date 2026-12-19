@@ -81,6 +81,8 @@ NEO-LRP/
 ```bash
 git clone https://github.com/Subramanyam-Lab/NEO-LRP.git
 cd NEO-LRP
+git lfs install
+git lfs pull
 ```
 
 2. **Extract Benchmark Instances**
@@ -117,8 +119,9 @@ pip install -r requirements.txt
 | `--solver` | `vroom`, `ortools`, `vrpeasy` | VRP solver for generating final routes |
 | `--model_type` | `deepsets`, `graph_transformer` | Trained neural network architecture |
 | `--model_dir` | (optional) | DeepSets model directory containing `phi` and `rho` |
-| `--num_runs` | Integer >= 1 | Number of runs per instance |
+| `--num_runs` | Integer >= 1 | Number of runs per instance (we use 5 runs with solver seeds 0-4) |
 | `--instance` | (optional) | Single instance filename |
+| `--output_dir` | (optional) | Directory for saving results (default: `output`) |
 
 If using `--solver vrpeasy`, you need to install [VRPSolverEasy](https://github.com/inria-UFF/VRPSolverEasy) separately.
 
@@ -156,8 +159,9 @@ sbatch --job-name=prodhon_ds submit.sh P_prodhon cost_over_fi 110000 vroom deeps
 # Graph Transformer on Prodhon
 sbatch --job-name=prodhon_gt submit.sh P_prodhon cost_over_fi 110000 vroom graph_transformer 5
 
-# Array jobs for large datasets (e.g., Schneider with 203 instances)
-sbatch --job-name=schneider_ds --array=1-203 submit.sh S_schneider cost_over_fi 110000 vroom deepsets 1 configs/schneider_instances.txt
+# Array jobs for large datasets (e.g., Schneider)
+python -c 'import json; print(*json.load(open("configs/BKS/S_schneider.json")), sep="\n")' > schneider_instances.txt
+sbatch --job-name=schneider_ds --array=1-202 submit.sh S_schneider cost_over_fi 110000 vroom deepsets 5 schneider_instances.txt
 ```
 
 ### Output
@@ -170,7 +174,7 @@ Results are saved to `neo-lrp/output/<DATASET>/`:
 
 **Combine array job results:**
 ```bash
-python combine_results.py --dataset S_schneider --normalization cost_over_fi --N 110000 --solver vroom --model_type deepsets --instances_file configs/schneider_instances.txt --delete_temp
+python combine_results.py --dataset S_schneider --normalization cost_over_fi --N 110000 --solver vroom --model_type deepsets --instances_file schneider_instances.txt --delete_temp
 ```
 
 **Verify solutions:**
@@ -225,7 +229,7 @@ After running NEO-LRP on all benchmarks, see [`utils/tables_and_figures/README.m
 
 1. **Determine your problem type:**
    - **Scaled**: Distances = `ceil(100 * euclidean)`, fixed route cost = 1000 → use `scaled` models
-   - **Unscaled**: Float distances, no fixed route cost → use `unscaled` models
+   - **Unscaled**: Float distances, fixed route cost = 10 for T_tuzun and 0 for B_barreto → use `unscaled` models
 
 2. **Add your benchmark:** Place instances in `benchmark_instances/H_hypothetical/`, create config in `neo-lrp/configs/H_hypothetical.json` (copy existing), optionally add BKS to `neo-lrp/configs/BKS/`
 
