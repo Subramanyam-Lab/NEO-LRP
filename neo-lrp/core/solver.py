@@ -454,7 +454,7 @@ def solve_cvrp_vroom(cvrp_data, vroom_timeout=5):
     return _route_cost(cvrp_data, routes), used_vehicles, routes_info
 
 
-def solve_cvrp_vrpeasy(cvrp_data, vrpeasy_timeout=5):
+def solve_cvrp_vrpeasy(cvrp_data, vrpeasy_timeout=5, config_file=""):
     """
     Solve CVRP with VRPSolverEasy.
 
@@ -508,7 +508,7 @@ def solve_cvrp_vrpeasy(cvrp_data, vrpeasy_timeout=5):
             dist = math.ceil(100 * d) if use_integer else d
             model.add_link(start_point_id=i, end_point_id=j, distance=dist)
 
-    model.set_parameters(time_limit=vrpeasy_timeout, solver_name="CLP")
+    model.set_parameters(time_limit=vrpeasy_timeout, solver_name="CLP", config_file=config_file)
     model.solve()
 
     if not model.solution.is_defined():
@@ -576,7 +576,8 @@ def solve_instance(cvrp_data, solver_type="vroom", config=None):
 
     elif solver_type == "vrpeasy":
         start = time.time()
-        cost, num_routes, routes_info = solve_cvrp_vrpeasy(cvrp_data, vrpeasy_timeout)
+        config_file = (config or {}).get("vrpeasy_config_file", "")
+        cost, num_routes, routes_info = solve_cvrp_vrpeasy(cvrp_data, vrpeasy_timeout, config_file)
         solve_time = time.time() - start
         message = "Solved with VRPSolverEasy" if num_routes else "No solution (VRPSolverEasy)"
         return cost, num_routes, message, routes_info, solve_time

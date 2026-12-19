@@ -273,6 +273,10 @@ def run_single_instance(config, file_path, phi_loc, rho_loc, normalization, solv
     all_routes_info = []
     solver_failures = []
     total_vrp_solve_time = 0
+    if solver_choice == "vrpeasy":
+        cfg = os.path.join(CONFIGS_DIR, "vrpeasy", config["name"], os.path.splitext(filename)[0] + ".cfg")
+        if os.path.isfile(cfg):
+            config = dict(config, vrpeasy_config_file=cfg)
     
     for f, cust_list in flp_dict.items():
         if not cust_list:
